@@ -10,10 +10,14 @@ name = "vega68"
 path = "src/main.rs"
 
 [dependencies]
-sdl3-sys = { version = "0.6", features = ["build-from-source-static"] }
+sdl3-sys = { version = "0.7", default-features = false, features = ["no-link"] }
 
 [dev-dependencies]
 xtask = { path = "../xtask" }
 
 [build-dependencies]
 cc = "1"
+cmake = "0.1"
+pkg-config = "0.3"
+rpkg-config = "0.1"
+sdl3-src = "3.4"
