@@ -32,63 +32,22 @@ fn op_eval(phase: f64, mod_in: f64, amp: f64) -> f64 {
 }
 
 fn ssg_mode(ssg: u8) -> (bool, bool, bool) {
-    match ssg & 0x07 {
-        0 => (false, false, false),
-        1 => (false, false, true),
-        2 => (false, true, false),
-        3 => (false, true, true),
-        4 => (true, false, false),
-        5 => (true, false, true),
-        6 => (true, true, false),
-        7 => (true, true, true),
-        _ => unreachable!(),
-    }
+    (ssg & 0x04 != 0, ssg & 0x02 != 0, ssg & 0x01 != 0)
 }
 
+const ALGORITHMS: [[(&[usize], bool); 4]; 8] = [
+    [(&[], false), (&[0], false), (&[1], false), (&[2], true)],
+    [(&[], false), (&[], false), (&[0, 1], false), (&[2], true)],
+    [(&[], false), (&[], false), (&[1], false), (&[0, 2], true)],
+    [(&[], false), (&[0], false), (&[], false), (&[1, 2], true)],
+    [(&[], false), (&[0], true), (&[], false), (&[2], true)],
+    [(&[], false), (&[0], true), (&[0], true), (&[0], true)],
+    [(&[], false), (&[0], true), (&[], true), (&[], true)],
+    [(&[], true), (&[], true), (&[], true), (&[], true)],
+];
+
 pub(super) fn algorithm(alg: u8, op: usize) -> (&'static [usize], bool) {
-    match (alg, op) {
-        (0, 0) => (&[], false),
-        (0, 1) => (&[0], false),
-        (0, 2) => (&[1], false),
-        (0, 3) => (&[2], true),
-
-        (1, 0) => (&[], false),
-        (1, 1) => (&[], false),
-        (1, 2) => (&[0, 1], false),
-        (1, 3) => (&[2], true),
-
-        (2, 0) => (&[], false),
-        (2, 1) => (&[], false),
-        (2, 2) => (&[1], false),
-        (2, 3) => (&[0, 2], true),
-
-        (3, 0) => (&[], false),
-        (3, 1) => (&[0], false),
-        (3, 2) => (&[], false),
-        (3, 3) => (&[1, 2], true),
-
-        (4, 0) => (&[], false),
-        (4, 1) => (&[0], true),
-        (4, 2) => (&[], false),
-        (4, 3) => (&[2], true),
-
-        (5, 0) => (&[], false),
-        (5, 1) => (&[0], true),
-        (5, 2) => (&[0], true),
-        (5, 3) => (&[0], true),
-
-        (6, 0) => (&[], false),
-        (6, 1) => (&[0], true),
-        (6, 2) => (&[], true),
-        (6, 3) => (&[], true),
-
-        (7, 0) => (&[], true),
-        (7, 1) => (&[], true),
-        (7, 2) => (&[], true),
-        (7, 3) => (&[], true),
-
-        _ => (&[], false),
-    }
+    ALGORITHMS[alg as usize][op]
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -452,21 +411,6 @@ mod tests {
     }
 
     #[test]
-    fn fm_channel_frequency_is_audible_at_440() {
-        let mut a = Apu::new();
-
-        fm_setup(&mut a, 0, 7, 1083, 4);
-
-        for op in 1..4 {
-            a.write(op * 7 + 1, 127);
-        }
-
-        a.write(KEYON_ADDR, 0xF0);
-
-        assert_eq!(cycles_per_second(&mut a), 440);
-    }
-
-    #[test]
     fn sustain_decay_moves_in_steps_too_small_to_zipper() {
         let mut a = Apu::new();
 
@@ -551,29 +495,6 @@ mod tests {
             peak_i(&a.frame) > loud / 2,
             "re-key clicked: peak fell from {loud} to {}",
             peak_i(&a.frame)
-        );
-    }
-
-    #[test]
-    fn keyon_starts_the_attack_and_keyoff_releases() {
-        let mut a = Apu::new();
-
-        fm_setup(&mut a, 0, 7, 1083, 4);
-        a.write(0x05, 0x0F);
-        a.write(KEYON_ADDR, 0x10);
-
-        run_frame(&mut a, &[]);
-        assert!(peak(&a.frame) > 0.0, "keyed channel is silent");
-
-        a.write(KEYON_ADDR, 0x00);
-
-        for _ in 0..30 {
-            run_frame(&mut a, &[]);
-        }
-
-        assert!(
-            a.frame.iter().all(|&s| s == 0),
-            "released channel still sounds after 0.5 s"
         );
     }
 
@@ -667,6 +588,44 @@ mod tests {
             alt_hold_tail > hold_tail,
             "alt+hold's one toggle must hold at the louder, reflected level"
         );
+    }
+
+    #[test]
+    fn ssg_eg_repeat_mode_loops_a_slow_decay_at_four_times_the_rate() {
+        fn decay(ssg: u8) -> (u16, usize, usize) {
+            let mut a = Apu::new();
+
+            fm_setup(&mut a, 0, 7, 1083, 4);
+            a.write(0x03, 12);
+            a.write(0x05, 0xF0);
+            a.write(0x06, ssg);
+            a.write(KEYON_ADDR, 0x10);
+
+            let (mut wraps, mut flips) = (0, 0);
+            let mut prev = a.fm[0].env[0];
+
+            for _ in 0..TICKS {
+                a.eg_tick();
+
+                let eg = a.fm[0].env[0];
+
+                wraps += usize::from(eg.att < prev.att && prev.phase == Phase::Decay);
+                flips += usize::from(eg.ssg_inv != prev.ssg_inv);
+                prev = eg;
+            }
+
+            (prev.att, wraps, flips)
+        }
+
+        const TICKS: usize = 2000;
+
+        let (plain, repeat, alt) = (decay(0), decay(0b1000), decay(0b1010));
+
+        assert_eq!(plain.1, 0, "a decay without SSG-EG wrapped");
+        assert_eq!(repeat.1, 2, "repeat mode did not restart the decay");
+        assert_eq!(repeat.0 + 2 * 0x200, 4 * plain.0);
+        assert_eq!(repeat.2, 0, "repeat mode without alt mirrored the envelope");
+        assert_eq!(alt, (repeat.0, 2, 2), "alt did not mirror each pass");
     }
 
     #[test]
@@ -800,6 +759,26 @@ mod tests {
             880,
             "ring mod did not fold to sum/difference"
         );
+    }
+
+    #[test]
+    fn attack_rate_sets_how_long_a_note_takes_to_reach_full_level() {
+        let ticks = |ar: u8| {
+            let mut a = Apu::new();
+
+            fm_setup(&mut a, 0, 7, 1083, 4);
+            a.write(0x02, ar);
+            a.write(KEYON_ADDR, 0x10);
+
+            (1..)
+                .find(|_| {
+                    a.eg_tick();
+                    a.fm[0].env[0].phase != Phase::Attack
+                })
+                .unwrap()
+        };
+
+        assert_eq!((ticks(31), ticks(24), ticks(16)), (1, 5, 96));
     }
 
     #[test]

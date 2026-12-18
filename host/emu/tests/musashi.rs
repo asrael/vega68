@@ -23,7 +23,7 @@ fn run(bin: &Path) -> Result<(), &'static str> {
     bios[ENTRY..].copy_from_slice(&image);
 
     let mut bus = Bus::flat(bios);
-    let mut cpu = Cpu::new();
+    let mut cpu = Cpu::default();
 
     bus.mem[FAIL_REG..FAIL_REG + 4].fill(0xFF);
     cpu.reset(&mut bus);

@@ -1,70 +1,135 @@
 mod common;
 
-use common::{assert_cart, build, fnv1a64, run_until};
-use vega68::bus::{PAD_A, VRAM_BASE};
+use common::{DONE, MAX_FRAMES, assert_cart, boot, fnv1a64, run_until};
+use vega68::bus::{self, PAD_A, PAD_B, VRAM_BASE};
 use vega68::{System, vdp};
 
 #[test]
-fn audio_devkit_keys_a_patch_and_the_mix_matches_the_golden() {
-    let Some(mut sys) = assert_cart("audio", "ok\n") else {
-        return;
-    };
+fn devkit_headers_agree_with_the_emulator() {
+    let want = [
+        ("V68_VRAM", bus::VRAM_BASE),
+        ("V68_TILES", bus::VRAM_BASE),
+        ("V68_TILEMAPS", vdp::TILEMAPS as u32),
+        ("V68_SPRITES", vdp::SPRITES as u32),
+        ("V68_SCROLL", vdp::SCROLL as u32),
+        ("V68_SCROLL_HI_LINES", vdp::HI.line_h as u32),
+        ("V68_PALETTE", bus::PALETTE_BASE),
+        ("V68_TILES_HI", bus::HI_TILES_BASE),
+        ("V68_SYS", bus::RAM_BASE),
+        ("__data_start", bus::STACK_TOP),
+        ("V68_VDP_STATUS", bus::VDP_STATUS),
+        ("V68_IRQ_ENABLE", bus::IRQ_ENABLE),
+        ("V68_IRQ_ACK", bus::IRQ_ACK),
+        ("V68_LINE_COMPARE", bus::LINE_COMPARE),
+        ("V68_BRIGHTNESS", bus::BRIGHTNESS),
+        ("V68_LINE_INTERVAL", bus::LINE_INTERVAL),
+        ("V68_SCREEN_MODE", bus::SCREEN_MODE),
+        ("V68_PAD_1", bus::PAD_1),
+        ("V68_PAD_2", bus::PAD_2),
+        ("V68_MOUSE_X", bus::MOUSE_X),
+        ("V68_MOUSE_Y", bus::MOUSE_Y),
+        ("V68_MOUSE_BTN", bus::MOUSE_BTN),
+        ("V68_DEBUG_PUTC", bus::DEBUG_PUTC),
+        ("V68_RESET_REASON", bus::RESET_REASON),
+        ("V68_AUDIO_CH(0)", bus::AUDIO_BASE),
+        ("V68_AUDIO_KEYON", bus::AUDIO_GLOBAL),
+        ("V68_VBLANK", 0x8000),
+        ("V68_LINE_MASK", 0x01FF),
+        ("V68_VRAM_SIZE", bus::VRAM_SIZE),
+        ("V68_PALETTE_SIZE", bus::PALETTE_SIZE / 4),
+        ("V68_BRIGHTNESS_LEVELS", u8::MAX as u32 + 1),
+        ("V68_TILEMAP_COLS", vdp::TILEMAP_COLS as u32),
+        ("V68_TILEMAP_ROWS", vdp::TILEMAP_ROWS as u32),
+        (
+            "V68_TILEMAP_CELLS",
+            (vdp::TILEMAP_COLS * vdp::TILEMAP_ROWS) as u32,
+        ),
+        ("V68_TILEMAP_PLANES", vdp::TILEMAP_PLANES as u32),
+        ("V68_SPRITE_COUNT", vdp::SPRITE_COUNT as u32),
+        ("sizeof(V68_Sprite)", vdp::SPRITE_STRIDE as u32),
+        ("sizeof(V68_Tilemap)", vdp::TILEMAP_STRIDE as u32),
+        ("V68_HFLIP", 0x1000),
+        ("V68_VFLIP", 0x2000),
+        ("V68_HI", 0x4000),
+        ("V68_PAD_UP", bus::PAD_UP as u32),
+        ("V68_PAD_DOWN", bus::PAD_DOWN as u32),
+        ("V68_PAD_LEFT", bus::PAD_LEFT as u32),
+        ("V68_PAD_RIGHT", bus::PAD_RIGHT as u32),
+        ("V68_PAD_A", bus::PAD_A as u32),
+        ("V68_PAD_B", bus::PAD_B as u32),
+        ("V68_PAD_X", bus::PAD_X as u32),
+        ("V68_PAD_Y", bus::PAD_Y as u32),
+        ("V68_PAD_START", bus::PAD_START as u32),
+        ("V68_PAD_SELECT", bus::PAD_SELECT as u32),
+        ("V68_PAD_L", bus::PAD_L as u32),
+        ("V68_PAD_R", bus::PAD_R as u32),
+        ("V68_MOUSE_L", bus::MOUSE_L as u32),
+        ("V68_MOUSE_R", bus::MOUSE_R as u32),
+    ];
 
-    sys.run_frame();
-
-    assert!(
-        sys.bus.apu.frame.iter().any(|&s| s != 0),
-        "fixture produced silence"
-    );
-    assert_eq!(
-        fnv1a64(&sys.bus.apu.frame),
-        0x5cee_c78b_0481_7015,
-        "audio frame drifted from the golden"
+    assert_cart(
+        "abi",
+        &want
+            .iter()
+            .map(|(name, value)| format!("{name} {value:08x}\n"))
+            .collect::<String>(),
     );
 }
 
 #[test]
-fn sound_devkit_plays_a_two_bar_song_and_the_mix_matches_the_golden() {
-    let Some(mut sys) = assert_cart("sound", "ok\n") else {
-        return;
-    };
+fn sound_devkit_plays_a_song_and_every_frame_matches_the_golden() {
+    let mut sys = boot("sound");
+    let mut heard = Vec::new();
 
-    sys.run_frame();
+    for frame in 0.. {
+        if sys.bus.debug_out.contains(&DONE) {
+            break;
+        }
 
-    let status = ((sys.bus.apu.read(0x402) as u16) << 8) | sys.bus.apu.read(0x403) as u16;
-    assert!(
-        status & 0x0003 != 0,
-        "neither lead nor bass channel is audible after the loop"
-    );
+        assert!(frame < MAX_FRAMES, "the song never finished");
 
-    let peak = sys.bus.apu.frame.iter().map(|&s| s.abs()).max().unwrap();
-    assert!(
-        peak > 300,
-        "playback is technically nonzero but inaudible (peak {peak})"
-    );
+        sys.run_frame();
+        heard.extend_from_slice(&sys.bus.apu.frame);
+    }
+
+    let peak = heard.iter().map(|&s| s.abs()).max().unwrap();
+
+    assert_eq!(sys.bus.debug_out, b"ok\n\x04");
+    assert!(peak > 300, "the song is inaudible (peak {peak})");
     assert_eq!(
-        fnv1a64(&sys.bus.apu.frame),
-        0xfc7c_9e33_2281_86c5,
-        "sound frame drifted from the golden"
+        fnv1a64(&heard),
+        0xf007_0e4c_55c8_da09,
+        "the performance drifted from the golden"
     );
 }
 
 #[test]
 fn sound_parser_accepts_the_grammar_and_rejects_bad_tokens_with_diagnostics() {
-    let Some(_) = assert_cart(
+    assert_cart(
         "sound_parse",
-        "parse ok\nsound: s0 t0 bar0: bad token 'x9'\nsound: s0 t0 bar0: bad token '-'\nsound: s0 t0 bar0: bad token 'c1'\nsound: s0 t0 bar0: bad token '~'\nsound: s0 t0 bar0: empty group\nsound: s0 t0 bar0: empty group\nsound: bad channel\nsound: bad patch\nsound: s0 t0 bar0: bad token 'a2@0'\nsound: s0 t0 bar0: bad token '[c3 d3'\nsound: s0: uneven tracks\nsound: bad loop section\nrejects ok\n",
-    ) else {
-        return;
-    };
+        "parse ok\n\
+         sound: s0 t0 bar0: bad token 'x9'\n\
+         sound: s0 t0 bar0: bad token '-'\n\
+         sound: s0 t0 bar0: bad token 'c1'\n\
+         sound: s0 t0 bar0: bad token '~'\n\
+         sound: s0 t0 bar0: empty group\n\
+         sound: s0 t0 bar0: empty group\n\
+         sound: bad channel\n\
+         sound: bad patch\n\
+         sound: s0 t0 bar0: bad token 'a2@0'\n\
+         sound: s0 t0 bar0: bad token '[c3 d3'\n\
+         sound: s0: uneven tracks\n\
+         sound: bad loop section\n\
+         sound: s0 t0 bar0: bad token '[c3]@0'\n\
+         sound: s0 t0 bar0: bad token 'a2'\n\
+         sound: s0 t0 bar10: bad token 'x9'\n\
+         rejects ok\n",
+    );
 }
 
 #[test]
 fn sound_patches_devkit_keys_all_twelve_presets_audible_and_distinct() {
-    let Some((bios, file)) = build("sound_patches") else {
-        return;
-    };
-    let mut sys = System::new(&bios, &file).unwrap();
+    let mut sys = boot("sound_patches");
 
     run_until(&mut sys, 0, "ok\n");
     let out = String::from_utf8_lossy(&sys.bus.debug_out).into_owned();
@@ -109,77 +174,120 @@ fn sound_patches_devkit_keys_all_twelve_presets_audible_and_distinct() {
     }
 }
 
-#[test]
-fn canvas_devkit_plots_pixels_through_the_tile_swizzle() {
-    let Some(mut sys) = assert_cart("canvas", "ok\n") else {
-        return;
-    };
+fn frame(sys: &System) -> impl Fn(usize, usize) -> u32 + use<> {
+    let mut out = vec![0u32; vdp::HI.w * vdp::HI.h];
+    let w = sys.mode().w;
 
-    sys.run_frame(); // the beam pass over the finished drawing
-
-    let mut out = vec![0u32; vdp::LO.w * vdp::LO.h];
     sys.render(&mut out);
 
-    assert_eq!(out[0], 0x00FF_0000, "plot at (0,0) never reached the frame");
-    assert_eq!(
-        out[179 * vdp::LO.w + 319],
-        0x0000_FF00,
-        "plot at (319,179) never reached the frame"
-    );
+    move |x, y| out[y * w + x]
+}
+
+fn press(sys: &mut System, pad: u16) {
+    sys.bus.pads[0] = pad;
+
+    for _ in 0..4 {
+        sys.run_frame();
+    }
+}
+
+#[test]
+fn gfx_devkit_draws_at_both_resolutions_and_follows_the_pad_and_pointer() {
+    const RED: u32 = 0x00FF_0000;
+    const GREEN: u32 = 0x0000_FF00;
+    const BLUE: u32 = 0x0000_00FF;
+    const YELLOW: u32 = 0x00FF_FF00;
+    const WHITE: u32 = 0x00FF_FFFF;
+
+    let mut sys = assert_cart("gfx", "ok\n");
+
+    sys.run_frame();
+    assert_eq!(sys.mode().w, 640, "v68_mode did not reach the next frame");
+
+    let at = frame(&sys);
+
+    assert_eq!(at(0, 0), RED);
+    assert_eq!(at(639, 359), GREEN, "canvas does not reach the corner");
+
+    for i in 0..32 {
+        assert_eq!(at(4 + i, 4 + i), BLUE, "diagonal broke at step {i}");
+    }
+
+    for (x, y) in [(200, 100), (229, 119), (215, 110)] {
+        assert_eq!(at(x, y), YELLOW);
+    }
+
+    assert_ne!(at(230, 100), YELLOW, "fill bled right");
+    assert_ne!(at(200, 120), YELLOW, "fill bled down");
+
+    assert_eq!(at(347, 247), WHITE, "a 40 px sprite did not round up to 48");
+    assert_ne!(at(348, 247), WHITE);
+    assert_ne!(at(347, 248), WHITE, "a 40 px sprite grew past 48 rows");
+
+    sys.bus.mouse = [100, 20];
+    press(&mut sys, PAD_A);
+    assert_eq!(sys.mode().w, 320, "A did not switch to lo-res exactly once");
+
+    let at = frame(&sys);
+
+    assert_eq!(at(0, 0), RED, "plot at (0,0) never reached the frame");
+    assert_eq!(at(319, 179), GREEN, "canvas does not reach the corner");
+    assert_eq!(at(1, 0), 0, "an unplotted pixel lost the backdrop");
 
     for i in 0..32 {
         assert_eq!(
-            out[(4 + i) * vdp::LO.w + 4 + i],
-            0x0000_00FF,
+            at(4 + i, 4 + i),
+            BLUE,
             "diagonal broke crossing a cell boundary at step {i}"
         );
     }
 
-    for (x, y) in [(100, 50), (129, 50), (100, 69), (129, 69), (115, 60)] {
-        assert_eq!(
-            out[y * vdp::LO.w + x],
-            0x00FF_FF00,
-            "fill missed ({x},{y}) inside its rect"
-        );
+    for (x, y) in [(200, 100), (229, 100), (200, 119), (229, 119), (215, 110)] {
+        assert_eq!(at(x, y), YELLOW, "fill missed ({x},{y}) inside its rect");
     }
 
-    for (x, y) in [(99, 50), (130, 50), (100, 49), (100, 70)] {
-        assert_eq!(
-            out[y * vdp::LO.w + x],
-            0,
-            "fill bled to ({x},{y}) outside its rect"
-        );
+    for (x, y) in [(199, 100), (230, 100), (200, 99), (200, 120)] {
+        assert_eq!(at(x, y), 0, "fill bled to ({x},{y}) outside its rect");
     }
 
-    assert_eq!(out[1], 0, "an unplotted pixel lost the backdrop");
+    assert_eq!(at(100, 20), GREEN, "the pointer sprite is not at the mouse");
+    assert_eq!(at(107, 27), GREEN);
+    assert_ne!(at(108, 20), GREEN, "a size 0 sprite is more than one tile");
+
+    press(&mut sys, PAD_B);
+
+    let at = frame(&sys);
+
+    assert_eq!(at(0, 2), BLUE, "v68_scroll did not move the plane by (4,2)");
+    assert_ne!(at(100, 20), GREEN, "an off sprite still drew");
 }
 
 #[test]
 fn memory_functions_work_called_by_hand_and_by_the_compiler() {
-    let Some(_) = assert_cart(
+    assert_cart(
         "mem",
         "memset ok\nmemcpy ok\nmemmove ok\nmemcmp ok\nstruct ok\nzero ok\n",
-    ) else {
-        return;
-    };
+    );
 }
 
 #[test]
-fn irq_devkit_installs_both_sources_and_reports_the_measured_cadence() {
-    let Some(sys) = assert_cart("irq", "ok\n") else {
-        return;
-    };
+fn math_helpers_divide_64_by_32_and_trace_a_parabolic_sine() {
+    assert_cart("math", "divs ok\nfsin ok\nfcos ok\n");
+}
+
+#[test]
+fn irq_devkit_installs_both_hooks_and_reports_the_measured_cadence() {
+    let sys = assert_cart("irq", "ok\n");
 
     assert_eq!(sys.bus.mem[VRAM_BASE as usize + 4], 70, "fire count");
     assert_eq!(sys.bus.mem[VRAM_BASE as usize + 5], 40, "first line seen");
     assert_eq!(sys.bus.mem[VRAM_BASE as usize + 6], 178, "last line seen");
+    assert_eq!(sys.bus.mem[VRAM_BASE as usize + 7], 3, "vblank hook calls");
 }
 
 #[test]
 fn waiting_for_vblank_stops_the_cpu() {
-    let Some(mut sys) = assert_cart("idle", "ok\n") else {
-        return;
-    };
+    let mut sys = assert_cart("idle", "ok\n");
 
     sys.run_frame();
 
@@ -195,61 +303,5 @@ fn waiting_for_vblank_stops_the_cpu() {
     assert!(
         per_frame < 100,
         "an idle cart retired {per_frame} instructions a frame; v68_wait_vblank is spinning"
-    );
-}
-
-#[test]
-fn hires_devkit_draws_at_640x360_with_16_px_tiles() {
-    let Some(mut sys) = assert_cart("hires", "ok\n") else {
-        return;
-    };
-
-    sys.run_frame();
-    assert_eq!(sys.mode().w, 640, "v68_mode did not reach the next frame");
-
-    let mut out = vec![0u32; vdp::HI.w * vdp::HI.h];
-    sys.render(&mut out);
-    let at = |x: usize, y: usize| out[y * vdp::HI.w + x];
-
-    assert_eq!(at(0, 0), 0x00FF_0000);
-    assert_eq!(
-        at(639, 359),
-        0x0000_FF00,
-        "canvas does not reach the hi-res corner"
-    );
-
-    for i in 0..32 {
-        assert_eq!(at(4 + i, 4 + i), 0x0000_00FF, "diagonal broke at step {i}");
-    }
-
-    for (x, y) in [(200, 100), (229, 119), (215, 110)] {
-        assert_eq!(at(x, y), 0x00FF_FF00);
-    }
-
-    assert_ne!(at(230, 100), 0x00FF_FF00, "fill bled right");
-    assert_ne!(at(200, 120), 0x00FF_FF00, "fill bled down");
-
-    assert_eq!(
-        at(347, 247),
-        0x00FF_FFFF,
-        "a 40 px sprite did not round up to 48"
-    );
-    assert_ne!(at(348, 247), 0x00FF_FFFF);
-    assert_ne!(
-        at(347, 248),
-        0x00FF_FFFF,
-        "a 40 px sprite grew past 48 rows"
-    );
-
-    sys.bus.pads[0] = PAD_A;
-
-    for _ in 0..4 {
-        sys.run_frame();
-    }
-
-    assert_eq!(
-        sys.mode().w,
-        320,
-        "holding A did not switch to lo-res exactly once"
     );
 }

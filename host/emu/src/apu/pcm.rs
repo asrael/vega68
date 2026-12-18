@@ -76,28 +76,30 @@ mod tests {
 
     #[test]
     fn pcm_plays_signed_bytes_at_the_programmed_rate_and_stops() {
-        let mut mem = vec![0u8; 0x100];
-        mem[0x10..0x20].fill(0x7F);
+        for ch in [12, 13] {
+            let mut mem = vec![0u8; 0x100];
+            mem[0x10..0x20].fill(0x7F);
 
-        let mut a = Apu::new();
-        pcm_setup(&mut a, 0x10, 16, 48000);
-        a.write(KEYON_ADDR, 0x1C);
+            let mut a = Apu::new();
+            pcm_setup(&mut a, ch, 0x10, 16, 48000);
+            a.write(KEYON_ADDR, 0x10 | ch as u8);
 
-        a.run_line(&mem, 0, 4);
-        assert_eq!(
-            a.frame[0], 10837,
-            "first sample not at the expected full-scale level"
-        );
+            a.run_line(&mem, 0, 4);
+            assert_eq!(
+                a.frame[0], 10837,
+                "ch {ch}: first sample not at the expected full-scale level"
+            );
 
-        for line in 1..200 {
-            a.run_line(&mem, line, 4);
+            for line in 1..200 {
+                a.run_line(&mem, line, 4);
+            }
+            assert_eq!(
+                status(&a) & (1 << ch),
+                0,
+                "ch {ch}: 16 samples at 48 kHz must stop within a frame"
+            );
+            assert_eq!(*a.frame.last().unwrap(), 0);
         }
-        assert_eq!(
-            status(&a) & (1 << 12),
-            0,
-            "16 samples at 48 kHz must stop within a frame"
-        );
-        assert_eq!(*a.frame.last().unwrap(), 0);
     }
 
     #[test]
@@ -106,7 +108,7 @@ mod tests {
         mem[0..8].fill(0x7F);
 
         let mut a = Apu::new();
-        pcm_setup(&mut a, 0, 8, 8000);
+        pcm_setup(&mut a, 12, 0, 8, 8000);
         a.write(12 * 0x40 + 0x10, 0x01);
         a.write(KEYON_ADDR, 0x1C);
 
@@ -127,7 +129,7 @@ mod tests {
         mem[0..8].fill(0x7F);
 
         let mut a = Apu::new();
-        pcm_setup(&mut a, 0, 8, 40_000);
+        pcm_setup(&mut a, 12, 0, 8, 40_000);
         a.write(12 * 0x40 + 0x08 + 3, 2);
         a.write(12 * 0x40 + 0x10, 0x01);
         a.write(KEYON_ADDR, 0x1C);
@@ -148,7 +150,7 @@ mod tests {
         mem[0..8].fill(0x7F);
 
         let mut a = Apu::new();
-        pcm_setup(&mut a, 0, 8, 48_000);
+        pcm_setup(&mut a, 12, 0, 8, 48_000);
         a.write(12 * 0x40 + 0x08 + 3, 20);
         a.write(12 * 0x40 + 0x10, 0x01);
         a.write(KEYON_ADDR, 0x1C);
@@ -166,7 +168,7 @@ mod tests {
     #[test]
     fn pcm_fetch_outside_memory_reads_silence() {
         let mut a = Apu::new();
-        pcm_setup(&mut a, 0xFFFF_0000, 64, 48000);
+        pcm_setup(&mut a, 12, 0xFFFF_0000, 64, 48000);
         a.write(KEYON_ADDR, 0x1C);
 
         run_frame(&mut a, &[]);

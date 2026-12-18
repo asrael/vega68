@@ -33,7 +33,6 @@ fn main() {
         .include(&musashi)
         .include(&out)
         .file(musashi.join("m68kcpu.c"))
-        .file(musashi.join("m68kdasm.c"))
         .file(musashi.join("softfloat/softfloat.c"))
         .file(out.join("m68kops.c"))
         .opt_level(2)

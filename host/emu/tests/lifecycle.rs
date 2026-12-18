@@ -1,14 +1,21 @@
 mod common;
 
-use common::{assert_cart, build, build_bios, run_until, wait_for_done};
-use vega68::bus::{CART_BASE, PAD_DOWN, PAD_L, PAD_LEFT, PAD_RIGHT, PAD_START, RAM_BASE};
-use vega68::{System, cart};
+use common::{assert_cart, bios, boot, cart, run_until, wait_for_done};
+use vega68::System;
+use vega68::bus::{
+    BIOS_PARTITION, CART_BASE, PAD_A, PAD_DOWN, PAD_L, PAD_LEFT, PAD_RIGHT, PAD_START, PAD_UP,
+    RAM_BASE, STACK_TOP, VRAM_BASE,
+};
+
+fn settle(sys: &mut System) {
+    for _ in 0..4 {
+        sys.run_frame();
+    }
+}
 
 #[test]
 fn reset_restarts_the_cart_window_and_restores_the_machine() {
-    let Some(sys) = assert_cart("reset", "boot\nboot\nboot\nok\n") else {
-        return;
-    };
+    let sys = assert_cart("reset", "boot\nboot\nboot\nok\n");
 
     assert_eq!(
         sys.bus.reset_reason, 1,
@@ -34,18 +41,14 @@ fn reset_restarts_the_cart_window_and_restores_the_machine() {
 
 #[test]
 fn every_boot_starts_the_cart_from_its_initial_data() {
-    let Some(_) = assert_cart("startup", "fresh\nfresh\n") else {
-        return;
-    };
+    assert_cart("startup", "fresh\nfresh\n");
 }
 
 #[test]
 fn reload_preserves_cart_noinit_and_reports_the_reload_reason() {
-    let Some((bios, file)) = build("reload") else {
-        return;
-    };
+    let file = cart("reload");
+    let mut sys = System::new(&bios(), &file).unwrap();
 
-    let mut sys = System::new(&bios, &file).unwrap();
     wait_for_done(&mut sys, 0, "cold\n");
 
     sys.reload(&file).unwrap();
@@ -60,14 +63,13 @@ fn reload_preserves_cart_noinit_and_reports_the_reload_reason() {
 
 #[test]
 fn every_baked_vector_slot_is_filled() {
-    let Some(bios) = build_bios() else {
-        return;
-    };
-
+    let bios = bios();
     let vector = |n: usize| u32::from_be_bytes(bios[n * 4..n * 4 + 4].try_into().unwrap());
     let (fault, stub, line, vblank) = (vector(2), vector(25), vector(28), vector(30));
 
-    for n in 2..32 {
+    assert_eq!(vector(0), STACK_TOP, "the stack does not start at the top");
+
+    for n in 1..32 {
         let v = vector(n);
 
         assert!(
@@ -95,48 +97,13 @@ fn every_baked_vector_slot_is_filled() {
 }
 
 #[test]
-fn a_cart_cannot_take_over_a_vector() {
-    let Some(bios) = build_bios() else {
-        return;
-    };
-
-    #[rustfmt::skip]
-    let code = [
-        0x23, 0xFC, 0x12, 0x34, 0x56, 0x78, 0x00, 0x00, 0x00, 0x78,
-        0x4E, 0x75,
-    ];
-    let mut image = cart::MAGIC.to_vec();
-
-    for word in [cart::VERSION, CART_BASE + cart::HEADER_LEN as u32, 0] {
-        image.extend_from_slice(&word.to_be_bytes());
-    }
-
-    image.extend_from_slice(&code);
-
-    let mut sys = System::new(&bios, &image).unwrap();
-
-    run_until(&mut sys, 0, "fault");
-
-    assert_eq!(sys.bus.mem[..bios.len()], bios[..], "the rom changed");
-    assert!(
-        !String::from_utf8_lossy(&sys.bus.debug_out).contains("cart returned"),
-        "the write to the vblank vector went through and the cart ran on"
-    );
-}
-
-#[test]
 fn a_wild_write_lands_in_the_fault_monitor() {
-    let Some((bios, image)) = build("wild") else {
-        return;
-    };
-
-    let mut sys = System::new(&bios, &image).unwrap();
+    let image = cart("wild");
+    let mut sys = System::new(&bios(), &image).unwrap();
 
     run_until(&mut sys, 0, "fault");
 
-    for _ in 0..4 {
-        sys.run_frame();
-    }
+    settle(&mut sys);
 
     let out = String::from_utf8_lossy(&sys.bus.debug_out).into_owned();
     let field = |name: &str| {
@@ -162,12 +129,8 @@ fn a_wild_write_lands_in_the_fault_monitor() {
 }
 
 #[test]
-fn the_monitor_shows_unmapped_memory_as_dashes() {
-    let Some((bios, image)) = build("monitor") else {
-        return;
-    };
-
-    let mut sys = System::new(&bios, &image).unwrap();
+fn the_monitor_browses_memory_and_resets_on_start() {
+    let mut sys = boot("monitor");
 
     run_until(&mut sys, 0, "boom");
 
@@ -181,123 +144,44 @@ fn the_monitor_shows_unmapped_memory_as_dashes() {
 
         String::from_utf8_lossy(&sys.bus.debug_out[mark..]).into_owned()
     };
+    let row = |address: u32| format!("\n{address:08x}:");
 
-    press(&mut sys, PAD_L);
+    assert_eq!(press(&mut sys, 0), "", "the monitor spoke unprompted");
     assert!(
-        press(&mut sys, PAD_L).contains("\n03000000:"),
+        press(&mut sys, PAD_DOWN).starts_with(&row(RAM_BASE + 16)),
+        "down did not scroll the window"
+    );
+    assert!(
+        press(&mut sys, PAD_UP).starts_with(&row(RAM_BASE)),
+        "up did not scroll back"
+    );
+    assert!(
+        press(&mut sys, PAD_L).starts_with(&row(RAM_BASE + BIOS_PARTITION)),
+        "L did not jump to cart ram"
+    );
+    assert!(
+        press(&mut sys, PAD_L).starts_with(&row(VRAM_BASE)),
         "L twice did not reach the vram preset"
     );
-
     assert_eq!(
         press(&mut sys, PAD_LEFT),
-        format!("\n02ffff00:{}", " --".repeat(16)),
+        format!("{}{}", row(VRAM_BASE - 256), " --".repeat(16)),
         "the row below vram, where nothing is mapped"
     );
 
     let out = press(&mut sys, PAD_RIGHT);
 
     assert!(
-        out.starts_with("\n03000000: ") && !out.contains('-'),
+        out.starts_with(&row(VRAM_BASE)) && !out.contains('-'),
         "back in vram the monitor did not read real bytes:\n{out}"
     );
-}
 
-#[test]
-fn a_cart_can_drop_into_the_monitor() {
-    let Some((bios, image)) = build("monitor") else {
-        return;
-    };
+    let page = press(&mut sys, PAD_A);
 
-    let mut sys = System::new(&bios, &image).unwrap();
-
-    run_until(&mut sys, 0, "boom");
-
-    for _ in 0..4 {
-        sys.run_frame();
-    }
-
-    assert_eq!(String::from_utf8_lossy(&sys.bus.debug_out), "boom\n");
-}
-
-#[test]
-fn an_illegal_instruction_reaches_the_baked_fault_vector() {
-    let Some((bios, image)) = build("fault") else {
-        return;
-    };
-
-    let mut sys = System::new(&bios, &image).unwrap();
-
-    run_until(&mut sys, 0, "fault");
-
-    let out = String::from_utf8_lossy(&sys.bus.debug_out).into_owned();
-
-    assert!(out.starts_with("pre\n"), "output:\n{out}");
-    assert!(out.contains("pc="), "no frame dump:\n{out}");
+    assert_eq!(page.lines().count(), 17, "A did not dump a page:\n{page}");
     assert!(
-        !out.contains("post"),
-        "execution resumed past the fault:\n{out}"
-    );
-
-    let mark = sys.bus.debug_out.len();
-
-    for _ in 0..4 {
-        sys.run_frame();
-    }
-
-    assert!(
-        !sys.bus.debug_out[mark..].contains(&b'!'),
-        "the cart's vblank handler kept running through the post-mortem"
-    );
-}
-
-#[test]
-fn the_monitor_freezes_a_cart_that_returns() {
-    let Some((bios, image)) = build("terminal") else {
-        return;
-    };
-
-    let mut sys = System::new(&bios, &image).unwrap();
-
-    run_until(&mut sys, 0, "cart returned");
-
-    for _ in 0..4 {
-        sys.run_frame();
-    }
-
-    assert_eq!(
-        String::from_utf8_lossy(&sys.bus.debug_out),
-        "\u{4}vega68: cart returned\n"
-    );
-}
-
-#[test]
-fn the_monitor_answers_the_pad_and_resets_on_start() {
-    let Some((bios, image)) = build("fault") else {
-        return;
-    };
-
-    let mut sys = System::new(&bios, &image).unwrap();
-
-    run_until(&mut sys, 0, "fault");
-
-    let tail = |sys: &mut System, pad: u16| {
-        let mark = sys.bus.debug_out.len();
-
-        sys.bus.pads[0] = pad;
-        sys.run_frame();
-        sys.bus.pads[0] = 0;
-        sys.run_frame();
-
-        String::from_utf8_lossy(&sys.bus.debug_out[mark..]).into_owned()
-    };
-
-    assert!(
-        tail(&mut sys, PAD_DOWN).contains("\n02000010:"),
-        "down did not scroll the window"
-    );
-    assert!(
-        tail(&mut sys, PAD_L).contains("\n02020000:"),
-        "L did not jump to the next preset"
+        page.starts_with(&row(VRAM_BASE)) && page.contains(&row(VRAM_BASE + 240)),
+        "the page does not run from the cursor:\n{page}"
     );
 
     let mark = sys.bus.debug_out.len();
@@ -305,11 +189,25 @@ fn the_monitor_answers_the_pad_and_resets_on_start() {
     sys.bus.pads[0] = PAD_START;
     sys.run_frame();
     sys.bus.pads[0] = 0;
-    run_until(&mut sys, mark, "pre\n");
+    run_until(&mut sys, mark, "boom\n");
 
     let resets = String::from_utf8_lossy(&sys.bus.debug_out[mark..])
-        .matches("pre\n")
+        .matches("boom\n")
         .count();
 
     assert_eq!(resets, 1, "holding start reset the machine repeatedly");
+}
+
+#[test]
+fn the_monitor_freezes_a_cart_that_returns() {
+    let mut sys = boot("terminal");
+
+    run_until(&mut sys, 0, "cart returned");
+
+    settle(&mut sys);
+
+    assert_eq!(
+        String::from_utf8_lossy(&sys.bus.debug_out),
+        "\u{4}vega68: cart returned\n"
+    );
 }

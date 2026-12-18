@@ -3,7 +3,7 @@ use super::fm::FM_OP_OFFSET;
 
 pub(super) const KEYON_ADDR: u32 = 0x400;
 pub(super) const LFO_ADDR: u32 = 0x401;
-pub(super) const STATUS_OFF: u32 = 0x402;
+const STATUS_OFF: u32 = 0x402;
 
 pub(super) fn status(a: &Apu) -> u16 {
     ((a.read(STATUS_OFF) as u16) << 8) | a.read(STATUS_OFF + 1) as u16
@@ -50,8 +50,8 @@ pub(super) fn fm_setup(a: &mut Apu, ch: usize, alg: u8, fnum: u16, block: u8) {
     write_be16(a, base + 0x1C, ((block as u16) << 11) | fnum);
 }
 
-pub(super) fn pcm_setup(a: &mut Apu, start: u32, len: u32, rate: u16) {
-    let base = 12 * 0x40;
+pub(super) fn pcm_setup(a: &mut Apu, ch: u32, start: u32, len: u32, rate: u16) {
+    let base = ch * 0x40;
 
     for (off, v) in start.to_be_bytes().iter().enumerate() {
         a.write(base + off as u32, *v);

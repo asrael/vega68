@@ -67,6 +67,12 @@ void main(void) {
             follow = true;
         }
 
+        if (pad & ~held & V68_PAD_B) {
+            v68_scroll(0, 4, 2);
+            v68_sprite(1, (V68_SpriteDesc){ .off = true });
+            follow = false;
+        }
+
         held = pad;
 
         if (follow) {

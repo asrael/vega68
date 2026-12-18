@@ -50,12 +50,6 @@ unsafe extern "C" {
 
 impl Default for Cpu {
     fn default() -> Cpu {
-        Cpu::new()
-    }
-}
-
-impl Cpu {
-    pub fn new() -> Cpu {
         let _lock = lock();
 
         unsafe {
@@ -78,7 +72,9 @@ impl Cpu {
             }
         }
     }
+}
 
+impl Cpu {
     pub fn reset(&mut self, bus: &mut Bus) {
         self.with(bus, || unsafe { m68k_pulse_reset() });
         self.halted = false;
@@ -223,17 +219,14 @@ pub extern "C-unwind" fn m68k_write_memory_32(a: u32, v: u32) {
     write(a, v, 4)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn m68k_read_disassembler_8(a: u32) -> u32 {
-    unsafe { bus() }.read_u8(a) as u32
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[unsafe(no_mangle)]
-pub extern "C" fn m68k_read_disassembler_16(a: u32) -> u32 {
-    unsafe { bus() }.read_u16(a) as u32
-}
+    #[test]
+    fn the_context_buffer_holds_a_whole_musashi_context() {
+        let cpu = Cpu::default();
 
-#[unsafe(no_mangle)]
-pub extern "C" fn m68k_read_disassembler_32(a: u32) -> u32 {
-    unsafe { bus() }.read_u32(a)
+        assert!(cpu.ctx.len() * 8 >= unsafe { m68k_context_size() } as usize);
+    }
 }

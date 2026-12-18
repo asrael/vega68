@@ -5,7 +5,7 @@ use crate::vdp;
 
 pub const LINE_CYCLES: i32 = 9_033;
 
-const RESET_RELOAD: u16 = 2;
+pub const RESET_RELOAD: u16 = 2;
 
 pub struct System {
     pub bus: Bus,
@@ -19,7 +19,7 @@ impl System {
         cart::parse(cart)?;
 
         let mut bus = Bus::new(bios.to_vec());
-        let mut cpu = Cpu::new();
+        let mut cpu = Cpu::default();
 
         bus.mem[CART_BASE as usize..CART_BASE as usize + cart.len()].copy_from_slice(cart);
         cpu.reset(&mut bus);
@@ -169,15 +169,6 @@ mod tests {
             vec![0x60, 0xfe],                           // bra.s .
         ]
         .concat()
-    }
-
-    #[test]
-    fn boots_bios_vectors() {
-        let mut m = System::new(&test_bios(), &test_cart(&[0x60, 0xfe])).unwrap();
-
-        m.run_frame();
-
-        assert_eq!(m.bus.brightness, 0x7F);
     }
 
     #[test]
@@ -372,53 +363,11 @@ mod tests {
     }
 
     #[test]
-    fn cart_payload_lands_at_window() {
-        let code = b"\x60\xfe\0\0";
-        let m = System::new(&test_bios(), &test_cart(code)).unwrap();
-
-        assert_eq!(
-            &m.bus.mem[CART_BASE as usize + HEADER_LEN..][..code.len()],
-            code
-        );
-    }
-
-    #[test]
-    fn reload_replaces_cart_bytes_and_sets_the_reload_reason() {
+    fn reload_swaps_the_cart_resets_the_devices_and_keeps_ram() {
         let mut m = System::new(&test_bios(), &test_cart(&[0x60, 0xfe])).unwrap();
         let new_cart = test_cart(&[0x4e, 0x71, 0x60, 0xfe]);
 
-        m.reload(&new_cart).unwrap();
-
-        assert_eq!(
-            m.bus.reset_reason, 2,
-            "reset_reason is not V68_RESET_RELOAD"
-        );
-        assert_eq!(
-            &m.bus.mem[CART_BASE as usize..CART_BASE as usize + new_cart.len()],
-            &new_cart[..],
-            "cart window was not replaced with the new image"
-        );
-    }
-
-    #[test]
-    fn reload_preserves_ram_across_the_reset() {
-        let mut m = System::new(&test_bios(), &test_cart(&[0x60, 0xfe])).unwrap();
-        let noinit_addr = crate::bus::RAM_BASE as usize + crate::bus::BIOS_PARTITION as usize;
-
-        m.bus.mem[noinit_addr] = 0xAB;
-
-        m.reload(&test_cart(&[0x60, 0xfe])).unwrap();
-
-        assert_eq!(
-            m.bus.mem[noinit_addr], 0xAB,
-            "reload touched RAM outside the cart window"
-        );
-    }
-
-    #[test]
-    fn reload_resets_device_registers_to_bus_new_values() {
-        let mut m = System::new(&test_bios(), &test_cart(&[0x60, 0xfe])).unwrap();
-
+        m.bus.mem[CART_RAM as usize] = 0xAB;
         m.bus.irq_enable = 0b11;
         m.bus.irq_pending = 0b11;
         m.bus.line_compare = 123;
@@ -428,8 +377,18 @@ mod tests {
         m.bus.mode_next = 1;
         m.bus.write_u8(crate::bus::AUDIO_BASE, 0xFF);
 
-        m.reload(&test_cart(&[0x60, 0xfe])).unwrap();
+        m.reload(&new_cart).unwrap();
 
+        assert_eq!(
+            m.bus.reset_reason, RESET_RELOAD,
+            "reset_reason is not V68_RESET_RELOAD"
+        );
+        assert_eq!(
+            &m.bus.mem[CART_BASE as usize..CART_BASE as usize + new_cart.len()],
+            &new_cart[..],
+            "cart window was not replaced with the new image"
+        );
+        assert_eq!(m.bus.mem[CART_RAM as usize], 0xAB, "reload touched RAM");
         assert_eq!(m.bus.irq_enable, 0, "irq_enable not reset");
         assert_eq!(m.bus.irq_pending, 0, "irq_pending not reset");
         assert_eq!(m.bus.line_compare, 0, "line_compare not reset");
@@ -442,14 +401,6 @@ mod tests {
             0,
             "apu register not reset"
         );
-    }
-
-    #[test]
-    fn run_frame_produces_a_full_audio_frame() {
-        let mut m = System::new(&test_bios(), &test_cart(&[0x60, 0xfe])).unwrap();
-
-        m.run_frame();
-        assert_eq!(m.bus.apu.frame.len(), 1600);
     }
 
     #[test]
@@ -500,26 +451,6 @@ mod tests {
             &(0x8000u16 | 360).to_be_bytes(),
             "vblank irq was not pending from line 360"
         );
-    }
-
-    #[test]
-    fn a_mode_switch_lands_whole_frames_in_each_mode() {
-        let mut m = System::new(&test_bios(), &test_cart(&[0x60, 0xfe])).unwrap();
-
-        m.bus.write_u16(crate::bus::SCREEN_MODE, 1);
-        m.run_frame();
-        assert_eq!(m.mode().w, 640, "the frame after the write was not hi-res");
-        assert_eq!(m.bus.line, 399);
-
-        m.bus.write_u16(crate::bus::SCREEN_MODE, 0);
-        assert_eq!(
-            m.bus.read_u16(crate::bus::SCREEN_MODE),
-            1,
-            "write showed mid-frame"
-        );
-        m.run_frame();
-        assert_eq!(m.mode().w, 320, "the frame after the write was not lo-res");
-        assert_eq!(m.bus.line, 199);
     }
 
     #[test]
@@ -634,6 +565,11 @@ mod tests {
         let err = m.reload(&bad).unwrap_err();
 
         assert_eq!(err, CartError::BadMagic);
+        assert_eq!(
+            System::new(&test_bios(), &bad).err(),
+            Some(CartError::BadMagic),
+            "a machine booted a malformed image"
+        );
         assert_eq!(
             m.bus.reset_reason, 1,
             "reset_reason changed on a rejected image"

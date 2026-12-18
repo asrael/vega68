@@ -9,9 +9,7 @@ use vega68::vdp;
 #[test]
 #[ignore = "measurement, not a check: cargo test -p vega68 --test calibrate -- --ignored --nocapture"]
 fn instructions_per_line_on_the_demo_and_sound_carts() {
-    let Some(bios) = common::build_bios() else {
-        return;
-    };
+    let bios = common::bios();
     let root = xtask::repo_root().unwrap();
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let demo = xtask::build_cart(&root.join("carts/demo"), tmp).unwrap();

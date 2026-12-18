@@ -25,7 +25,7 @@ impl Apu {
             0 => 512.0,
             1 => 1024.0,
             2 => 2048.0,
-            3 => {
+            _ => {
                 let period = (u16::from_be_bytes([self.regs[10 * 0x40], self.regs[10 * 0x40 + 1]])
                     & 0x3FF) as f64;
                 if period == 0.0 {
@@ -33,7 +33,6 @@ impl Apu {
                 }
                 32.0 * period
             }
-            _ => unreachable!(),
         };
 
         let shift_freq = PSG_CLOCK / divisor;
@@ -162,6 +161,23 @@ mod tests {
     }
 
     #[test]
+    fn noise_rate_selects_the_shift_clock() {
+        for (rate, period, want) in [(0, 0, 437), (1, 0, 218), (2, 0, 109), (3, 128, 54)] {
+            let mut a = Apu::new();
+
+            a.write(11 * 0x40, rate);
+            a.write(11 * 0x40 + 2, 0);
+            a.write(10 * 0x40 + 1, period);
+
+            assert_eq!(
+                cycles_per_second(&mut a),
+                want,
+                "rate {rate}: one pulse per 16 shifts"
+            );
+        }
+    }
+
+    #[test]
     fn noise_rate_3_with_ch10_period_0_freezes_lfsr() {
         let mut a = Apu::new();
 
@@ -177,6 +193,20 @@ mod tests {
         assert!(
             a.frame.iter().all(|&s| s == first),
             "all samples must be equal"
+        );
+
+        a.write(10 * 0x40 + 1, 16);
+
+        while a.frame.last() == Some(&first) {
+            a.run_line(&[], 1, 4);
+        }
+
+        a.write(10 * 0x40 + 1, 0);
+        run_frame(&mut a, &[]);
+
+        assert!(
+            a.frame.iter().all(|&s| s == -first),
+            "the register did not freeze where it stood"
         );
     }
 }

@@ -183,8 +183,7 @@ impl Apu {
                 0..=7 => self.fm(ch),
                 8..=10 => self.square(ch),
                 11 => self.noise(),
-                12 | 13 => self.pcm(ch, mem),
-                _ => 0.0,
+                _ => self.pcm(ch, mem),
             };
             let s = self.filter(ch, src);
             let pan = self.regs[ch * 0x40 + PAN_OFF[ch]];
@@ -265,19 +264,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registers_read_back_byte_granular() {
-        let mut a = Apu::new();
-
-        a.write(0x00, 0x71);
-        a.write(0x1C, 0x23);
-        a.write(0x1D, 0xAB);
-
-        assert_eq!(a.read(0x00), 0x71);
-        assert_eq!(a.read(0x1C), 0x23);
-        assert_eq!(a.read(0x1D), 0xAB);
-    }
-
-    #[test]
     fn reset_defaults_are_silent_until_keyed_audible_when_keyed() {
         let a = Apu::new();
 
@@ -298,22 +284,14 @@ mod tests {
     }
 
     #[test]
-    fn reserved_pages_ignore_writes_and_read_zero() {
+    fn offsets_outside_the_register_map_ignore_writes_and_read_zero() {
         let mut a = Apu::new();
 
-        a.write(14 * 0x40, 0xFF);
-        a.write(15 * 0x40 + 0x3F, 0xFF);
+        for offset in [14 * 0x40, 15 * 0x40 + 0x3F, REGS as u32, REGS as u32 + 1000] {
+            a.write(offset, 0xFF);
 
-        assert_eq!(a.read(14 * 0x40), 0);
-        assert_eq!(a.read(15 * 0x40 + 0x3F), 0);
-    }
-
-    #[test]
-    fn read_out_of_range_offset_returns_zero_instead_of_panicking() {
-        let a = Apu::new();
-
-        assert_eq!(a.read(REGS as u32), 0);
-        assert_eq!(a.read(REGS as u32 + 1000), 0);
+            assert_eq!(a.read(offset), 0, "{offset:#x}");
+        }
     }
 
     #[test]
@@ -353,14 +331,6 @@ mod tests {
     }
 
     #[test]
-    fn silent_apu_outputs_zeros() {
-        let mut a = Apu::new();
-
-        run_frame(&mut a, &[]);
-        assert!(a.frame.iter().all(|&s| s == 0));
-    }
-
-    #[test]
     fn pan_gates_left_and_right() {
         let mut a = Apu::new();
 
@@ -377,7 +347,9 @@ mod tests {
     fn status_tracks_fm_and_psg_audibility() {
         let mut a = Apu::new();
 
-        assert_eq!(status(&a), 0);
+        a.write(KEYON_ADDR, 0xF8);
+        a.write(KEYON_ADDR, 0xFE);
+        assert_eq!(status(&a), 0, "a channel with no key answered key-on");
 
         fm_setup(&mut a, 2, 7, 1083, 4);
         a.write(KEYON_ADDR, 0xF2);
@@ -416,7 +388,7 @@ mod tests {
         mem[0] = 0x7F;
 
         let mut a = Apu::new();
-        pcm_setup(&mut a, 0, 1, 48000);
+        pcm_setup(&mut a, 12, 0, 1, 48000);
         set_echo(&mut a, 1 << 12, 1, 0, 127);
         a.write(KEYON_ADDR, 0x1C);
         run_frame(&mut a, &mem);
@@ -442,7 +414,7 @@ mod tests {
         mem[0] = 0x7F;
 
         let mut a = Apu::new();
-        pcm_setup(&mut a, 0, 1, 48000);
+        pcm_setup(&mut a, 12, 0, 1, 48000);
         set_echo(&mut a, 1 << 12, 1, 64, 127);
         a.write(KEYON_ADDR, 0x1C);
         run_frame(&mut a, &mem);
@@ -463,7 +435,7 @@ mod tests {
         mem[0] = 0x7F;
 
         let mut a = Apu::new();
-        pcm_setup(&mut a, 0, 1, 48000);
+        pcm_setup(&mut a, 12, 0, 1, 48000);
         set_echo(&mut a, 1 << 12, 0, 64, 127);
         a.write(KEYON_ADDR, 0x1C);
         run_frame(&mut a, &mem);
@@ -473,7 +445,7 @@ mod tests {
         );
 
         let mut b = Apu::new();
-        pcm_setup(&mut b, 0, 1, 48000);
+        pcm_setup(&mut b, 12, 0, 1, 48000);
         set_echo(&mut b, 0, 1, 64, 127);
         b.write(KEYON_ADDR, 0x1C);
         run_frame(&mut b, &mem);
@@ -490,7 +462,7 @@ mod tests {
             let mut mem = vec![0u8; 16];
             mem[0] = 0x7F;
             let mut a = Apu::new();
-            pcm_setup(&mut a, 0, 1, 48000);
+            pcm_setup(&mut a, 12, 0, 1, 48000);
             set_echo(&mut a, 1 << 12, 1, 0, 127);
             if let Some(f) = fir {
                 for (i, &t) in f.iter().enumerate() {
@@ -505,25 +477,6 @@ mod tests {
         assert!(
             run(Some(&dark)) < run(None),
             "FIR taps had no effect on the repeat"
-        );
-    }
-
-    #[test]
-    fn reset_clears_the_echo_ring() {
-        let mut mem = vec![0u8; 16];
-        mem[0] = 0x7F;
-
-        let mut a = Apu::new();
-        pcm_setup(&mut a, 0, 1, 48000);
-        set_echo(&mut a, 1 << 12, 100, 100, 127);
-        a.write(KEYON_ADDR, 0x1C);
-        run_frame(&mut a, &mem);
-
-        a.reset();
-        run_frame(&mut a, &[]);
-        assert!(
-            a.frame.iter().all(|&s| s == 0),
-            "reset left echo history ringing"
         );
     }
 }

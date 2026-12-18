@@ -7,7 +7,6 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 pub const BUNDLE_MAGIC: [u8; 8] = *b"V68BNDL\0";
 pub const CART_MAX: usize = 0x0100_0000;
-pub const HEADER_LEN: usize = 16;
 
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -112,6 +111,8 @@ pub fn build_cart(cart_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
 
     args.push(inc(&root, "devkit"));
     args.extend([
+        "-flto".to_owned(),
+        "-fno-strict-aliasing".to_owned(),
         "-ffunction-sections".to_owned(),
         "-fdata-sections".to_owned(),
         "-Wl,--gc-sections".to_owned(),
@@ -292,7 +293,7 @@ fn check_cart_len(len: usize) -> Result<(), String> {
     Ok(())
 }
 
-pub fn find_files(dir: &Path, exts: &[&str]) -> Result<Vec<PathBuf>, String> {
+fn find_files(dir: &Path, exts: &[&str]) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
 
     for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {

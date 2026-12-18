@@ -110,166 +110,98 @@ pub(crate) fn test_bios() -> Vec<u8> {
 
 #[cfg(test)]
 pub(crate) fn test_cart(code: &[u8]) -> Vec<u8> {
-    test_header(CART_BASE + HEADER_LEN as u32, code)
-}
-
-#[cfg(test)]
-fn test_header(entry: u32, payload: &[u8]) -> Vec<u8> {
-    let mut f = Vec::new();
-
-    f.extend_from_slice(&MAGIC);
-    f.extend_from_slice(&VERSION.to_be_bytes());
-
-    for w in [entry, 0] {
-        f.extend_from_slice(&w.to_be_bytes());
-    }
-
-    f.extend_from_slice(payload);
-
-    f
+    [
+        &MAGIC[..],
+        &VERSION.to_be_bytes(),
+        &(CART_BASE + HEADER_LEN as u32).to_be_bytes(),
+        &[0; 4],
+        code,
+    ]
+    .concat()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn bundle(exe: &[u8], cart: &[u8]) -> Vec<u8> {
-        let mut f = exe.to_vec();
-
-        f.extend_from_slice(cart);
-        f.extend_from_slice(&(cart.len() as u64).to_be_bytes());
-        f.extend_from_slice(&BUNDLE_MAGIC);
-
-        f
-    }
-
-    fn native_with_entry(entry: u32) -> Vec<u8> {
-        let mut f = test_cart(&[0x60, 0xfe]);
-
-        f[8..12].copy_from_slice(&entry.to_be_bytes());
-
-        f
-    }
-
     #[test]
-    fn accepts_entry_at_payload_start() {
+    fn bundled_finds_the_cart_appended_to_an_executable() {
+        let bundle = |exe: &[u8], len: u64| [exe, &len.to_be_bytes(), &BUNDLE_MAGIC].concat();
+
+        for plain in [
+            &b"no footer here, just plain trailing bytes"[..],
+            b"short",
+            b"",
+        ] {
+            assert_eq!(bundled(plain), Ok(None));
+        }
+
         assert_eq!(
-            parse(&native_with_entry(CART_BASE + HEADER_LEN as u32)).unwrap(),
-            CART_BASE + HEADER_LEN as u32
-        );
-    }
-
-    #[test]
-    fn bundle_magic_matches_xtask() {
-        assert_eq!(BUNDLE_MAGIC, xtask::BUNDLE_MAGIC);
-    }
-
-    #[test]
-    fn bundled_ignores_a_plain_binary() {
-        assert_eq!(
-            bundled(b"no footer here, just plain trailing bytes"),
-            Ok(None)
-        );
-        assert_eq!(bundled(b"short"), Ok(None));
-        assert_eq!(bundled(b""), Ok(None));
-    }
-
-    #[test]
-    fn bundled_recovers_the_appended_cart() {
-        assert_eq!(
-            bundled(&bundle(b"an executable image", b"cart bytes")),
+            bundled(&bundle(b"an executable image, cart bytes", 10)),
             Ok(Some(&b"cart bytes"[..]))
         );
-        assert_eq!(bundled(&bundle(b"exe", b"")), Ok(Some(&b""[..])));
+        assert_eq!(bundled(&bundle(b"exe", 0)), Ok(Some(&b""[..])));
+
+        let e = bundled(&bundle(b"tiny", 100)).unwrap_err();
+
+        assert_eq!(e, CartError::BadFooter);
+        assert!(e.to_string().contains("exceeds the executable"), "{e}");
     }
 
     #[test]
-    fn bundled_rejects_a_length_past_the_file_start() {
-        let mut f = b"tiny".to_vec();
+    fn parse_returns_the_entry_or_says_what_is_wrong() {
+        const ENTRY: u32 = CART_BASE + HEADER_LEN as u32;
 
-        f.extend_from_slice(&100u64.to_be_bytes());
-        f.extend_from_slice(&BUNDLE_MAGIC);
+        let good = test_cart(&[0x60, 0xfe]);
+        let with = |at: usize, bytes: &[u8]| {
+            let mut f = good.clone();
 
-        assert_eq!(bundled(&f).err(), Some(CartError::BadFooter));
-    }
+            f[at..at + bytes.len()].copy_from_slice(bytes);
 
-    #[test]
-    fn parses_a_cart_header() {
-        assert_eq!(
-            parse(&test_cart(&[0x60, 0xfe])).unwrap(),
-            CART_BASE + HEADER_LEN as u32
-        );
-    }
+            f
+        };
+        let entry = |e: u32| with(8, &e.to_be_bytes());
+        let mut huge = good.clone();
 
-    #[test]
-    fn rejects_bad_magic() {
-        let mut f = test_cart(&[0x60, 0xfe]);
+        huge.resize(CART_SIZE as usize + 1, 0);
 
-        f[0] = b'X';
+        assert_eq!(parse(&good), Ok(ENTRY));
 
-        assert_eq!(parse(&f).err(), Some(CartError::BadMagic));
-    }
+        let mut bad = vec![
+            (Vec::new(), CartError::Truncated, "truncated"),
+            (
+                good[..HEADER_LEN - 1].to_vec(),
+                CartError::Truncated,
+                "truncated",
+            ),
+            (with(0, b"X"), CartError::BadMagic, "bad magic"),
+            (huge, CartError::TooLarge(0x0100_0001), "16777217 bytes"),
+            (with(7, &[1]), CartError::BadVersion(1), "version 1"),
+            (entry(0), CartError::Empty, "entry is 0"),
+            (
+                entry(ENTRY + 1),
+                CartError::OddEntry(ENTRY + 1),
+                "0x01000011 is odd",
+            ),
+        ];
 
-    #[test]
-    fn rejects_empty_cart() {
-        assert_eq!(
-            parse(&test_header(0, &[0x60, 0xfe])).err(),
-            Some(CartError::Empty)
-        );
-    }
-
-    #[test]
-    fn rejects_entry_far_outside_the_payload() {
-        for entry in [1u32, CART_BASE - 1, CART_BASE + CART_SIZE, u32::MAX] {
-            assert_eq!(
-                parse(&native_with_entry(entry)).err(),
-                Some(CartError::BadEntry(entry))
-            );
-        }
-    }
-
-    #[test]
-    fn rejects_entry_outside_payload() {
-        for entry in [
+        for e in [
+            1,
+            CART_BASE - 1,
             CART_BASE,
-            CART_BASE + 4,
-            CART_BASE + 8,
-            CART_BASE + 12,
-            CART_BASE + 64,
+            ENTRY - 4,
+            ENTRY + 2,
+            CART_BASE + CART_SIZE,
+            u32::MAX,
         ] {
-            assert_eq!(
-                parse(&native_with_entry(entry)).err(),
-                Some(CartError::BadEntry(entry))
-            );
+            bad.push((entry(e), CartError::BadEntry(e), "is outside the cart"));
         }
-    }
 
-    #[test]
-    fn rejects_odd_entry() {
-        let entry = CART_BASE + HEADER_LEN as u32 + 1;
+        for (file, want, says) in bad {
+            let e = parse(&file).unwrap_err();
 
-        assert_eq!(
-            parse(&native_with_entry(entry)).err(),
-            Some(CartError::OddEntry(entry))
-        );
-    }
-
-    #[test]
-    fn rejects_truncated_payload() {
-        assert_eq!(parse(b"V68\0").err(), Some(CartError::Truncated));
-        assert_eq!(parse(b"").err(), Some(CartError::Truncated));
-        assert_eq!(
-            parse(&test_cart(&[0x60, 0xfe])[..HEADER_LEN - 1]).err(),
-            Some(CartError::Truncated)
-        );
-    }
-
-    #[test]
-    fn rejects_wrong_version() {
-        let mut f = test_cart(&[0x60, 0xfe]);
-
-        f[7] = 1;
-
-        assert_eq!(parse(&f).err(), Some(CartError::BadVersion(1)));
+            assert_eq!(e, want);
+            assert!(e.to_string().contains(says), "{e}");
+        }
     }
 }

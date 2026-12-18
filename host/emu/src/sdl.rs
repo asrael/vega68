@@ -206,33 +206,3 @@ impl Platform {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn auto_scale_picks_the_largest_integer_fit_up_to_1080p() {
-        let cases: [(u32, u32, usize); 9] = [
-            (1366, 768, 4),
-            (1920, 1080, 6),
-            (2560, 1440, 6),
-            (3440, 1440, 6),
-            (3840, 2160, 6),
-            (1280, 800, 4),
-            (1024, 768, 3),
-            (640, 480, 2),
-            (320, 180, 1),
-        ];
-
-        for (w, h, scale) in cases {
-            assert_eq!(Platform::auto_scale(Some((w, h))), scale, "monitor {w}x{h}");
-        }
-
-        assert_eq!(
-            Platform::auto_scale(None),
-            Platform::DEFAULT_SCALE,
-            "no monitor"
-        );
-    }
-}

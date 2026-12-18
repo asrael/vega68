@@ -116,6 +116,48 @@ mod tests {
     }
 
     #[test]
+    fn bandpass_passes_the_cutoff_and_rejects_both_sides() {
+        let through = |period: u16| {
+            let mut a = Apu::new();
+
+            write_be16(&mut a, 8 * 0x40, period);
+            a.write(8 * 0x40 + 2, 0);
+            set_filter(&mut a, 8, 0b0101, 37130, 0);
+            run_frame(&mut a, &[]);
+            run_frame(&mut a, &[]);
+
+            rms(&a.frame)
+        };
+        let (bass, mid, treble) = (through(0x3FF), through(110), through(16));
+
+        assert!(mid > bass * 2.0, "BP passed bass");
+        assert!(mid > treble * 2.0, "BP passed treble");
+    }
+
+    #[test]
+    fn env_mod_opens_an_fm_channels_filter_as_its_carrier_sounds() {
+        let through = |depth: u8| {
+            let mut a = Apu::new();
+
+            fm_setup(&mut a, 0, 7, 1083, 4);
+            set_filter(&mut a, 0, 0b0011, 20000, 0);
+            a.write(0x37, depth);
+            a.write(KEYON_ADDR, 0xF0);
+            run_frame(&mut a, &[]);
+            run_frame(&mut a, &[]);
+
+            rms(&a.frame)
+        };
+        let (closed, flat, open) = (through(0x81), through(0), through(0x7F));
+
+        assert!(
+            open > flat * 1.5,
+            "a positive depth did not open the filter"
+        );
+        assert!(closed < flat / 1.5, "a negative depth did not close it");
+    }
+
+    #[test]
     fn disabled_filter_is_bit_transparent() {
         let mut a = Apu::new();
 

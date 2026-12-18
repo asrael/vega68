@@ -3,41 +3,34 @@
 use vega68::System;
 
 use std::path::Path;
-use std::process::Command;
 
 pub const DONE: u8 = 0x04;
 pub const MAX_FRAMES: usize = 1000;
 
-const TOOLS: [&str; 1] = ["m68k-elf-gcc"];
-
-pub fn assert_cart(fixture: &str, expected: &str) -> Option<System> {
-    let (bios, file) = build(fixture)?;
-    let mut sys = System::new(&bios, &file).unwrap();
+pub fn assert_cart(fixture: &str, expected: &str) -> System {
+    let mut sys = boot(fixture);
 
     wait_for_done(&mut sys, 0, expected);
 
-    Some(sys)
+    sys
 }
 
-pub fn build(fixture: &str) -> Option<(Vec<u8>, Vec<u8>)> {
-    let bios = build_bios()?;
+pub fn bios() -> Vec<u8> {
+    std::fs::read(xtask::build_bios().unwrap()).unwrap()
+}
+
+pub fn boot(fixture: &str) -> System {
+    System::new(&bios(), &cart(fixture)).unwrap()
+}
+
+pub fn cart(fixture: &str) -> Vec<u8> {
     let dir = xtask::repo_root()
         .unwrap()
-        .join(format!("host/emu/tests/fixtures/{fixture}"));
+        .join("host/emu/tests/fixtures")
+        .join(fixture);
     let v68 = xtask::build_cart(&dir, Path::new(env!("CARGO_TARGET_TMPDIR"))).unwrap();
 
-    Some((bios, std::fs::read(&v68).unwrap()))
-}
-
-pub fn build_bios() -> Option<Vec<u8>> {
-    for tool in TOOLS {
-        if Command::new(tool).arg("--version").output().is_err() {
-            eprintln!("skipping: {tool} not on PATH");
-            return None;
-        }
-    }
-
-    Some(std::fs::read(xtask::build_bios().unwrap()).unwrap())
+    std::fs::read(v68).unwrap()
 }
 
 pub fn fnv1a64(frame: &[i16]) -> u64 {

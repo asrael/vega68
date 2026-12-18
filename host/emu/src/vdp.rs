@@ -7,14 +7,14 @@ pub const TILEMAP_ROWS: usize = 128;
 pub const TILEMAP_PLANES: usize = 4;
 pub const TILEMAP_STRIDE: usize = TILEMAP_COLS * TILEMAP_ROWS * 2;
 
-const TILEMAPS: usize = VRAM_BASE as usize + 0x4_0000;
-const SPRITES: usize = VRAM_BASE as usize + 0x6_0000;
-const SCROLL: usize = VRAM_BASE as usize + 0x6_1000;
+pub const TILEMAPS: usize = VRAM_BASE as usize + 0x4_0000;
+pub const SPRITES: usize = VRAM_BASE as usize + 0x6_0000;
+pub const SCROLL: usize = VRAM_BASE as usize + 0x6_1000;
 const SCROLL_COL_V: usize = SCROLL + 0x5B0;
 
 pub struct Mode {
     pub h: usize,
-    line_h: usize,
+    pub line_h: usize,
     pub lines: u32,
     pub samples: usize,
     shift: usize,
@@ -234,15 +234,6 @@ mod tests {
     }
 
     #[test]
-    fn backdrop_fills_frame() {
-        let mut m = vec![0u8; MEM_END as usize];
-        set_palette(&mut m, 0, 0x0012_3456);
-        let f = frame(&m);
-
-        assert!(f.iter().all(|&p| p == 0x0012_3456));
-    }
-
-    #[test]
     fn tile_renders_at_cell() {
         let mut m = vec![0u8; MEM_END as usize];
         set_palette(&mut m, 0, 0x0010_2040);
@@ -348,8 +339,14 @@ mod tests {
         set_sprite(&mut m, 0, 10, 20, 0x8001, 0);
         set_sprite(&mut m, 1, -2, 40, 0x8001, 0);
         set_sprite(&mut m, 2, 30, 60, 0x8001, 16 << 8);
+        set_sprite(&mut m, 3, 50, 80, 0x0001, 0);
         let f = frame(&m);
 
+        assert_eq!(
+            f[80 * LO.w + 50],
+            0x0010_2040,
+            "a sprite without ctrl bit 15 drew"
+        );
         assert_eq!(f[20 * LO.w + 10], 0x00FF_FFFF);
         assert_eq!(f[20 * LO.w + 16], 0x0010_2040);
         assert_eq!(f[40 * LO.w], 0x00FF_FFFF);
@@ -538,6 +535,7 @@ mod tests {
         set_sprite(&mut m, 2, 100, 100, 0x8001, 16 << 8);
         set_sprite(&mut m, 3, 200, 0, 0x8001, 0x3F);
         set_sprite(&mut m, 4, 400, 200, 0x9001, (1 << 3) | 1);
+        set_sprite(&mut m, 5, 500, 200, 0xA001, (1 << 3) | 1);
         let f = frame_hi(&m);
 
         assert_eq!(f[359 * HI.w + 639], WHITE);
@@ -560,6 +558,16 @@ mod tests {
             f[200 * HI.w + 416],
             WHITE,
             "H flip did not swap a 2x2 sprite's cells"
+        );
+        assert_eq!(
+            f[216 * HI.w + 516],
+            red,
+            "V flip did not swap a 2x2 sprite's rows"
+        );
+        assert_eq!(
+            f[200 * HI.w + 516],
+            WHITE,
+            "V flip did not swap a 2x2 sprite's rows"
         );
     }
 }

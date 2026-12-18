@@ -1,6 +1,6 @@
 #include "mem.h"
 
-int memcmp(const void *a, const void *b, usize n) {
+__attribute__((used)) int memcmp(const void *a, const void *b, usize n) {
     const u8 *x = a;
     const u8 *y = b;
 
@@ -10,7 +10,7 @@ int memcmp(const void *a, const void *b, usize n) {
     return 0;
 }
 
-void *memcpy(void *dst, const void *src, usize n) {
+__attribute__((used)) void *memcpy(void *dst, const void *src, usize n) {
     u8 *d = dst;
     const u8 *s = src;
 
@@ -23,7 +23,7 @@ void *memcpy(void *dst, const void *src, usize n) {
     return dst;
 }
 
-void *memmove(void *dst, const void *src, usize n) {
+__attribute__((used)) void *memmove(void *dst, const void *src, usize n) {
     u8 *d = dst;
     const u8 *s = src;
 
@@ -35,7 +35,7 @@ void *memmove(void *dst, const void *src, usize n) {
     return dst;
 }
 
-void *memset(void *dst, int c, usize n) {
+__attribute__((used)) void *memset(void *dst, int c, usize n) {
     u8 *d = dst;
     u32 quad = (u8)c * 0x01010101u;
 
