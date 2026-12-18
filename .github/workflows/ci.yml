@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: test (${{ matrix.name }})
@@ -12,9 +16,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: arch
+          - name: arch linux
             os: ubuntu-latest
             container: archlinux:latest
+          - name: steam runtime 4
+            os: ubuntu-latest
+            container: registry.gitlab.steamos.cloud/steamrt/steamrt4/sdk:latest
           - name: windows
             os: windows-latest
           - name: macos
@@ -22,12 +29,33 @@ jobs:
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
     steps:
-      - name: install linux deps
+      - name: install arch linux deps
+        if: matrix.name == 'arch linux'
+        run: pacman -Syu --noconfirm base-devel git sdl3
+
+      - name: cache linux m68k toolchain
+        if: runner.os == 'Linux'
+        id: m68k-linux-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/m68k
+          key: m68k-elf-linux-v14.2.0_latest
+
+      - name: install linux m68k toolchain
         if: runner.os == 'Linux'
         run: |
-          pacman -Syu --noconfirm base-devel git sdl3
-          curl -sL https://github.com/iratahack/m68k-elf-gcc/releases/download/v14.2.0_latest/m68k-elf.tgz | tar -xz -C /opt
-          echo /opt/m68k-elf/bin >> "$GITHUB_PATH"
+          if [ '${{ steps.m68k-linux-cache.outputs.cache-hit }}' != 'true' ]; then
+            url=https://github.com/iratahack/m68k-elf-gcc/releases/download/v14.2.0_latest/m68k-elf.tgz
+            if command -v curl >/dev/null; then
+              curl -fsSL --retry 5 --retry-all-errors --max-time 120 -o /tmp/m68k-elf.tgz "$url"
+            else
+              wget -q --tries=5 --timeout=120 -O /tmp/m68k-elf.tgz "$url"
+            fi
+            mkdir -p "$HOME/m68k"
+            tar -xzf /tmp/m68k-elf.tgz --no-same-owner -C "$HOME/m68k"
+          fi
+          "$HOME/m68k/m68k-elf/bin/m68k-elf-gcc" --version
+          echo "$HOME/m68k/m68k-elf/bin" >> "$GITHUB_PATH"
 
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -61,16 +89,6 @@ jobs:
       - run: cargo build --workspace
       - run: cargo test --workspace
 
-  sniper:
-    name: build (sniper)
-    runs-on: ubuntu-latest
-    container: registry.gitlab.steamos.cloud/steamrt/sniper/sdk:latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
-      - run: cargo build -p vega68
-
-      - name: check it links the runtime's sdl3
+      - name: check it links the system sdl3
+        if: runner.os == 'Linux'
         run: ldd target/debug/vega68 | grep libSDL3
