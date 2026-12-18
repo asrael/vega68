@@ -60,3 +60,17 @@ jobs:
 
       - run: cargo build --workspace
       - run: cargo test --workspace
+
+  sniper:
+    name: build (sniper)
+    runs-on: ubuntu-latest
+    container: registry.gitlab.steamos.cloud/steamrt/sniper/sdk:latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - run: cargo build -p vega68
+
+      - name: check it links the runtime's sdl3
+        run: ldd target/debug/vega68 | grep libSDL3
