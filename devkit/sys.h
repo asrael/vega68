@@ -42,73 +42,38 @@
 #define V68_PAD_L      0x0400
 #define V68_PAD_R      0x0800
 
-#ifdef __clang__
-#ifdef V68_LSP
-#define V68_INTERRUPT __attribute__((unused))
-#else
-#error "clang cannot build vega68 interrupt handlers (no interrupt_handler attribute)"
-#endif
-#else
-#define V68_INTERRUPT __attribute__((interrupt_handler, unused))
-#endif
+typedef struct {
+    void (*vblank)(void);
+    void (*hblank)(u16 line);
+    bool frame_ready;
+} V68_Sys;
 
-static inline volatile u32 *v68_vec(u32 a) {
-    volatile u32 *p;
-    __asm__("" : "=r"(p) : "0"(a));
-    return p;
-}
+#define V68_SYS ((volatile V68_Sys *)0x02000000)
 
-#define V68_VEC_LINE   (*v68_vec(0x70))
-#define V68_VEC_VBLANK (*v68_vec(0x78))
-
+void __attribute__((noreturn)) v68_monitor(const char *msg);
 void __attribute__((noreturn)) v68_reset(void);
-
-__attribute__((weak)) volatile bool v68_frame_ready = false;
-__attribute__((weak)) void v68_hblank_hook(u16 line);
-__attribute__((weak)) void v68_vblank_hook(void);
-__attribute__((weak)) void v68_sound_tick(void);
-
-static inline void v68_irq_init(void) {
-    __asm__ volatile("move.w #0x2000, %%sr" ::: "cc");
-}
+void v68_sound_tick(void);
+void v68_vsync(void);
 
 static inline void v68_puts(const char *s) {
     while (s && *s)
         *V68_DEBUG_PUTC = *s++;
 }
 
-V68_INTERRUPT static void v68_hblank_isr(void) {
-    if (v68_hblank_hook)
-        v68_hblank_hook(*V68_VDP_STATUS & V68_LINE_MASK);
-
-    *V68_IRQ_ACK = V68_IRQ_LINE;
-}
-
-static inline void v68_hblank_enable(u16 first, u16 every) {
-    V68_VEC_LINE       = (u32)v68_hblank_isr;
+static inline void v68_hblank_enable(u16 first, u16 every, void (*hook)(u16 line)) {
+    V68_SYS->hblank    = hook;
     *V68_LINE_COMPARE  = first;
     *V68_LINE_INTERVAL = every;
     *V68_IRQ_ENABLE   |= V68_IRQ_LINE;
 }
 
 static inline void v68_wait_vblank(void) {
-    while (!v68_frame_ready) {}
-    v68_frame_ready = false;
-
-    if (v68_sound_tick)
-        v68_sound_tick();
+    v68_vsync();
+    v68_sound_tick();
 }
 
-V68_INTERRUPT static void v68_vblank_isr(void) {
-    if (v68_vblank_hook)
-        v68_vblank_hook();
-
-    v68_frame_ready = true;
-    *V68_IRQ_ACK = V68_IRQ_VBLANK;
-}
-
-static inline void v68_vblank_enable(void) {
-    V68_VEC_VBLANK = (u32)v68_vblank_isr;
+static inline void v68_vblank_enable(void (*hook)(void)) {
+    V68_SYS->vblank  = hook;
     *V68_IRQ_ENABLE |= V68_IRQ_VBLANK;
 }
 

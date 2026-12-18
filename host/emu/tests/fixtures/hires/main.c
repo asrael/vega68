@@ -31,8 +31,7 @@ void main(void) {
     u16 held = 0;
     bool follow = false;
 
-    v68_irq_init();
-    v68_vblank_enable();
+    v68_vblank_enable(0);
     v68_mode(mode);
 
     if (v68_screen_w() != 640 || v68_screen_h() != 360 || v68_tile_px() != 16 ||

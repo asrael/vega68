@@ -41,7 +41,7 @@ fn main() {
             let mut release = false;
             let mut run = false;
 
-            while let Some(arg) = args.next() {
+            for arg in args.by_ref() {
                 match arg.as_str() {
                     "--release" => release = true,
                     "--run" => {

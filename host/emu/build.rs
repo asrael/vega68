@@ -38,6 +38,7 @@ fn main() {
         .file(out.join("m68kops.c"))
         .opt_level(2)
         .warnings(false)
+        .flag_if_supported("-fno-common")
         .compile("musashi");
 
     if env::var_os("CARGO_CFG_UNIX").is_some() {

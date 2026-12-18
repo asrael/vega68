@@ -82,22 +82,17 @@ fn bump_forces_rebuild(case: &str, bumped_rel: &str, diagnosis: &str) {
     let cart_dir = out_dir.join("cart_src");
 
     copy_cart_backdated(&root.join("carts/hello"), &cart_dir);
-    xtask::build_bios().unwrap();
 
     let v68 = xtask::build_cart(&cart_dir, &out_dir).unwrap();
 
     let bumped = root.join(bumped_rel);
-    let control_max = [
-        root.join("carts/cart.ld"),
-        root.join("carts/crt0.s"),
-        root.join("target/bios/bios.sym"),
-    ]
-    .into_iter()
-    .chain(xtask::find_files(&root.join("devkit"), &["c", "h", "ld"]).unwrap())
-    .filter(|p| *p != bumped)
-    .map(|p| mtime(&p))
-    .max()
-    .unwrap();
+    let control_max = [root.join("carts/cart.ld")]
+        .into_iter()
+        .chain(xtask::find_files(&root.join("devkit"), &["c", "h", "ld"]).unwrap())
+        .filter(|p| *p != bumped)
+        .map(|p| mtime(&p))
+        .max()
+        .unwrap();
 
     let threshold = control_max + Duration::from_secs(1);
     let guard = MtimeGuard {
@@ -127,12 +122,12 @@ fn devkit_header_change_forces_a_cart_rebuild() {
 }
 
 #[test]
-fn bios_sym_change_forces_a_cart_rebuild() {
+fn bios_entry_table_change_forces_a_cart_rebuild() {
     bump_forces_rebuild(
-        "cart_input_coverage_bios",
-        "target/bios/bios.sym",
-        "build_cart did not rebuild a cart with a newer target/bios/bios.sym — \
-         bios.sym dropped out of build_cart's tracked input set",
+        "cart_input_coverage_entry",
+        "carts/cart.ld",
+        "build_cart did not rebuild a cart with a newer carts/cart.ld — \
+         the bios entry addresses dropped out of build_cart's tracked input set",
     );
 }
 

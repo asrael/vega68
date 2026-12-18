@@ -3,7 +3,6 @@
 -msoft-float
 -I./bios
 -I./devkit
--DV68_LSP
 -ffreestanding
 -nostdlib
 -std=c99

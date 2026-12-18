@@ -14,8 +14,7 @@ static void puthex(u8 v) {
 }
 
 void main(void) {
-    v68_irq_init();
-    v68_vblank_enable();
+    v68_vblank_enable(0);
 
     for (u8 i = 0; i < 12; i++) {
         const V68_Patch *p = &v68_patches[i];

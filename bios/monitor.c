@@ -22,11 +22,11 @@ static void dump16(u32 addr) {
     *V68_DEBUG_PUTC = ':';
 
     for (i32 i = 0; i < WINDOW; i++) {
-        u8 b = *(const volatile u8 *)(addr + (u32)i);
+        i32 b = v68_peek(addr + (u32)i);
 
         *V68_DEBUG_PUTC = ' ';
-        *V68_DEBUG_PUTC = hex[b >> 4];
-        *V68_DEBUG_PUTC = hex[b & 0xF];
+        *V68_DEBUG_PUTC = b < 0 ? '-' : hex[b >> 4];
+        *V68_DEBUG_PUTC = b < 0 ? '-' : hex[b & 0xF];
     }
 }
 

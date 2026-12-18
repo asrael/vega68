@@ -19,10 +19,6 @@ pub fn assert_cart(fixture: &str, expected: &str) -> Option<System> {
     Some(sys)
 }
 
-pub fn bios_symbol(name: &str) -> u32 {
-    xtask::bios_symbol(name).unwrap()
-}
-
 pub fn build(fixture: &str) -> Option<(Vec<u8>, Vec<u8>)> {
     let bios = build_bios()?;
     let dir = xtask::repo_root()

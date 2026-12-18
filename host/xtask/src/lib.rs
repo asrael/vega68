@@ -9,8 +9,6 @@ pub const BUNDLE_MAGIC: [u8; 8] = *b"V68BNDL\0";
 pub const CART_MAX: usize = 0x0100_0000;
 pub const HEADER_LEN: usize = 16;
 
-const BIOS_EXPORTS: &[&str] = &["v68_monitor", "v68_reset"];
-
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
@@ -33,16 +31,6 @@ pub fn bios_checksum() -> Result<String, String> {
     Ok(format!("{hash:016x}"))
 }
 
-pub fn bios_symbol(name: &str) -> Result<u32, String> {
-    let map = repo_root()?.join("target/bios/vega68.map");
-    let text = std::fs::read_to_string(&map).map_err(|e| format!("{}: {e}", map.display()))?;
-
-    map_symbols(&text)
-        .find(|(_, sym)| *sym == name)
-        .map(|(addr, _)| addr)
-        .ok_or_else(|| format!("{}: no symbol {name}", map.display()))
-}
-
 pub fn build_bios() -> Result<PathBuf, String> {
     static BIOS: OnceLock<Result<PathBuf, String>> = OnceLock::new();
 
@@ -52,12 +40,9 @@ pub fn build_bios() -> Result<PathBuf, String> {
         let out_dir = root.join("target/bios");
         let elf = out_dir.join("vega68.elf");
         let bin = out_dir.join("vega68.bin");
-        let map = out_dir.join("vega68.map");
-        let sym = out_dir.join("bios.sym");
         let stamp = out_dir.join("bios.inputs");
         let elf_tmp = tmp_path(&elf);
         let bin_tmp = tmp_path(&bin);
-        let map_tmp = tmp_path(&map);
 
         let mut args = cflags("-Os");
 
@@ -75,15 +60,9 @@ pub fn build_bios() -> Result<PathBuf, String> {
         let inputs = bios_inputs(&root)?;
         let want = args.join("\n");
 
-        args.extend([
-            format!("-Wl,-Map={}", s(&map_tmp)),
-            "-o".to_owned(),
-            s(&elf_tmp),
-        ]);
+        args.extend(["-o".to_owned(), s(&elf_tmp)]);
 
-        if !stale(&bin, &stamp, &want, &inputs) && map.exists() {
-            emit_bios_sym(&map, &sym)?;
-
+        if !stale(&bin, &stamp, &want, &inputs) {
             return Ok(bin);
         }
 
@@ -106,9 +85,7 @@ pub fn build_bios() -> Result<PathBuf, String> {
         }
 
         publish(&elf_tmp, &elf)?;
-        publish(&map_tmp, &map)?;
         publish(&bin_tmp, &bin)?;
-        emit_bios_sym(&map, &sym)?;
         write_atomic(&stamp, want.as_bytes())?;
 
         Ok(bin)
@@ -131,17 +108,16 @@ pub fn build_cart(cart_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     let stamp = out_dir.join(format!("{name}.inputs"));
     let v68_tmp = tmp_path(&v68);
 
-    build_bios()?;
-
     let mut args = cflags("-O2");
 
     args.push(inc(&root, "devkit"));
     args.extend([
+        "-ffunction-sections".to_owned(),
+        "-fdata-sections".to_owned(),
+        "-Wl,--gc-sections".to_owned(),
         format!("-Wl,-L,{}", s(&root.join("devkit"))),
         format!("-Wl,-T,{}", s(&carts.join("cart.ld"))),
         "-Wl,-z,noexecstack".to_owned(),
-        s(&root.join("target/bios/bios.sym")),
-        s(&carts.join("crt0.s")),
     ]);
     args.extend(sources.iter().map(|p| s(p)));
     args.extend(devkit_sources.iter().map(|p| s(p)));
@@ -151,8 +127,6 @@ pub fn build_cart(cart_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     inputs.extend(find_files(&root.join("devkit"), &["h", "ld"])?);
     inputs.extend(devkit_sources.clone());
     inputs.push(carts.join("cart.ld"));
-    inputs.push(carts.join("crt0.s"));
-    inputs.push(root.join("target/bios/bios.sym"));
 
     let want = args.join("\n");
 
@@ -318,39 +292,6 @@ fn check_cart_len(len: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn emit_bios_sym(map: &Path, out: &Path) -> Result<(), String> {
-    let text = std::fs::read_to_string(map).map_err(|e| format!("{}: {e}", map.display()))?;
-    let mut lines = Vec::new();
-    let mut seen = Vec::new();
-
-    for (addr, name) in map_symbols(&text) {
-        if BIOS_EXPORTS.contains(&name) {
-            lines.push(format!("PROVIDE({name} = {addr:#010x});"));
-            seen.push(name);
-        }
-    }
-
-    let missing: Vec<&str> = BIOS_EXPORTS
-        .iter()
-        .copied()
-        .filter(|e| !seen.contains(e))
-        .collect();
-
-    if !missing.is_empty() {
-        return Err(format!(
-            "{}: the bios does not export {} (a listed symbol was renamed, \
-             became static/inline, or the map format changed)",
-            map.display(),
-            missing.join(", ")
-        ));
-    }
-
-    lines.sort();
-    lines.dedup();
-
-    write_atomic(out, lines.join("\n").as_bytes())
-}
-
 pub fn find_files(dir: &Path, exts: &[&str]) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
 
@@ -381,19 +322,6 @@ fn fnv(mut hash: u64, bytes: &[u8]) -> u64 {
 
 fn inc(root: &Path, dir: &str) -> String {
     format!("-I{}", s(&root.join(dir)))
-}
-
-fn map_symbols(text: &str) -> impl Iterator<Item = (u32, &str)> {
-    text.lines().filter_map(|line| {
-        let mut it = line.split_whitespace();
-        let hex = it.next()?.strip_prefix("0x")?;
-        let name = it.next()?;
-
-        match it.next() {
-            None | Some("=") => u32::from_str_radix(hex, 16).ok().map(|a| (a, name)),
-            Some(_) => None,
-        }
-    })
 }
 
 fn prepare_out(out_dir: &Path, v68: &Path) -> Result<(), String> {

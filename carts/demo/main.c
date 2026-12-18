@@ -153,8 +153,7 @@ static void fx_tick(void) {
 }
 
 void main(void) {
-    v68_irq_init();
-    v68_vblank_enable();
+    v68_vblank_enable(0);
 
     v68_palette(0, 0x00102040);
     v68_palette(BODY, 0x00FF8000);

@@ -22,7 +22,7 @@ fn run(bin: &Path) -> Result<(), &'static str> {
     bios[4..8].copy_from_slice(&(ENTRY as u32).to_be_bytes());
     bios[ENTRY..].copy_from_slice(&image);
 
-    let mut bus = Bus::new(bios);
+    let mut bus = Bus::flat(bios);
     let mut cpu = Cpu::new();
 
     bus.mem[FAIL_REG..FAIL_REG + 4].fill(0xFF);

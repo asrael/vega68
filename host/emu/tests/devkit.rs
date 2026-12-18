@@ -18,7 +18,7 @@ fn audio_devkit_keys_a_patch_and_the_mix_matches_the_golden() {
     );
     assert_eq!(
         fnv1a64(&sys.bus.apu.frame),
-        0x0bee_778e_e388_3045,
+        0x5cee_c78b_0481_7015,
         "audio frame drifted from the golden"
     );
 }
@@ -155,6 +155,16 @@ fn canvas_devkit_plots_pixels_through_the_tile_swizzle() {
 }
 
 #[test]
+fn memory_functions_work_called_by_hand_and_by_the_compiler() {
+    let Some(_) = assert_cart(
+        "mem",
+        "memset ok\nmemcpy ok\nmemmove ok\nmemcmp ok\nstruct ok\nzero ok\n",
+    ) else {
+        return;
+    };
+}
+
+#[test]
 fn irq_devkit_installs_both_sources_and_reports_the_measured_cadence() {
     let Some(sys) = assert_cart("irq", "ok\n") else {
         return;
@@ -163,6 +173,29 @@ fn irq_devkit_installs_both_sources_and_reports_the_measured_cadence() {
     assert_eq!(sys.bus.mem[VRAM_BASE as usize + 4], 70, "fire count");
     assert_eq!(sys.bus.mem[VRAM_BASE as usize + 5], 40, "first line seen");
     assert_eq!(sys.bus.mem[VRAM_BASE as usize + 6], 178, "last line seen");
+}
+
+#[test]
+fn waiting_for_vblank_stops_the_cpu() {
+    let Some(mut sys) = assert_cart("idle", "ok\n") else {
+        return;
+    };
+
+    sys.run_frame();
+
+    let before = sys.cpu.retired;
+
+    for _ in 0..10 {
+        sys.run_frame();
+    }
+
+    let per_frame = (sys.cpu.retired - before) / 10;
+
+    assert!(per_frame > 0, "the cart stopped answering vblank");
+    assert!(
+        per_frame < 100,
+        "an idle cart retired {per_frame} instructions a frame; v68_wait_vblank is spinning"
+    );
 }
 
 #[test]

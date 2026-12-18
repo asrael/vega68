@@ -24,10 +24,23 @@ fn instructions_per_line_on_the_demo_and_sound_carts() {
             sys.run_frame();
         }
 
-        let lines = (frames * vdp::LO.lines) as f64;
-        let per_line = sys.cpu.retired as f64 / lines;
-        let cpi = LINE_CYCLES as f64 / per_line;
+        let cpu = &sys.cpu;
 
-        println!("{name}: {per_line:.0} instructions/line, {cpi:.2} cycles/instruction");
+        if cpu.full_retired == 0 {
+            let per_frame = cpu.retired / frames as u64;
+
+            println!("{name}: {per_frame} instructions/frame, never awake for a whole line");
+            continue;
+        }
+
+        let cpi = cpu.full_cycles as f64 / cpu.full_retired as f64;
+        let per_line = LINE_CYCLES as f64 / cpi;
+        let lines = (frames * vdp::LO.lines) as f64;
+        let awake = 100.0 * cpu.retired as f64 / per_line / lines;
+
+        println!(
+            "{name}: {per_line:.0} instructions/line, {cpi:.2} cycles/instruction, \
+             awake {awake:.1}% of the frame"
+        );
     }
 }

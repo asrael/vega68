@@ -4,7 +4,7 @@
 #define FIRST_LINE 5
 #define LAST_LINE  6
 
-void v68_hblank_hook(u16 line) {
+static void on_line(u16 line) {
     if (V68_VRAM[FIRE_COUNT] == 0)
         V68_VRAM[FIRST_LINE] = (u8)line;
 
@@ -13,9 +13,8 @@ void v68_hblank_hook(u16 line) {
 }
 
 void main(void) {
-    v68_irq_init();
-    v68_hblank_enable(40, 2);
-    v68_vblank_enable();
+    v68_hblank_enable(40, 2, on_line);
+    v68_vblank_enable(0);
 
     v68_wait_vblank();
     V68_VRAM[FIRE_COUNT] = 0;
@@ -24,7 +23,7 @@ void main(void) {
     v68_wait_vblank();
     *V68_IRQ_ENABLE = V68_IRQ_VBLANK;
 
-    v68_hblank_enable(250, 2);
+    v68_hblank_enable(250, 2, on_line);
     v68_wait_vblank();
 
     v68_puts("ok\n");

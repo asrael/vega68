@@ -9,8 +9,9 @@
 #define V68_LEN(a) (sizeof(a) / sizeof((a)[0]))
 
 void v68_fault_dump(void);
-void __attribute__((noreturn)) v68_monitor(const char *msg);
-void v68_rte_stub(void);
+void v68_hblank(void);
+i32 v68_peek(u32 address);
+void v68_vblank(void);
 
 extern u32 v68_fault_regs[17];
 extern u32 *const v68_monitor_sp;

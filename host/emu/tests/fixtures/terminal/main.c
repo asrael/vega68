@@ -1,10 +1,9 @@
 #include "v68.h"
 
-void v68_vblank_hook(void) {
+static void on_vblank(void) {
     *V68_DEBUG_PUTC = '!';
 }
 
 void main(void) {
-    v68_irq_init();
-    v68_vblank_enable();
+    v68_vblank_enable(on_vblank);
 }

@@ -51,6 +51,7 @@ fn header_matches_emulator_abi() {
         ("V68_SCROLL_HI_LINES", format!("{:#010X}", bus::VRAM_BASE + 0x6_2000)),
         ("V68_PALETTE", format!("{:#010X}", bus::PALETTE_BASE)),
         ("V68_TILES_HI", format!("{:#010X}", bus::HI_TILES_BASE)),
+        ("V68_SYS", format!("{:#010X}", bus::RAM_BASE)),
     ];
 
     for (name, value) in defines {
@@ -357,6 +358,45 @@ fn linker_scripts_match_emulator_abi() {
         ),
         "cart.ld: RAM region must be main RAM above the BIOS partition"
     );
+}
+
+#[test]
+fn cart_entry_points_land_on_the_burned_jump_table() {
+    const TABLE: u32 = 0x400;
+    const SLOT: u32 = 6;
+
+    let script = repo_file("carts/cart.ld");
+    let rom = vega68::BIOS;
+
+    let entries: Vec<(&str, u32)> = script
+        .lines()
+        .filter_map(|l| {
+            let (name, addr) = l.trim().strip_prefix("PROVIDE(")?.split_once('=')?;
+
+            Some((name.trim(), ld_number(addr.trim_end_matches(");"))))
+        })
+        .collect();
+
+    assert!(!entries.is_empty(), "cart.ld provides no bios entry points");
+
+    let end = TABLE + SLOT * entries.len() as u32;
+
+    for (i, (name, addr)) in entries.iter().enumerate() {
+        assert_eq!(
+            *addr,
+            TABLE + SLOT * i as u32,
+            "cart.ld: {name} is not slot {i} of the table"
+        );
+
+        let slot = &rom[*addr as usize..][..SLOT as usize];
+        let target = u32::from_be_bytes(slot[2..].try_into().unwrap());
+
+        assert_eq!(slot[..2], [0x4E, 0xF9], "rom: no jmp at {name}'s slot");
+        assert!(
+            target >= end && (target as usize) < rom.len() && target % 2 == 0,
+            "rom: {name}'s slot jumps to {target:#x}, outside the rom's code"
+        );
+    }
 }
 
 #[test]

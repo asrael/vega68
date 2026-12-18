@@ -16,6 +16,7 @@ pub const HI_TILES_BASE: u32 = 0x0310_0000;
 pub const HI_TILES_SIZE: u32 = 0x0010_0000;
 pub const MEM_END: u32 = HI_TILES_BASE + HI_TILES_SIZE;
 pub const MMIO_BASE: u32 = 0xFF00_0000;
+pub const MMIO_SIZE: u32 = 0x0000_1000;
 pub const AUDIO_BASE: u32 = 0xFF00_0400;
 pub const AUDIO_END: u32 = 0xFF00_0900;
 pub const AUDIO_GLOBAL: u32 = 0xFF00_0800;
@@ -57,10 +58,21 @@ fn printable(b: u8) -> bool {
     b == b'\n' || (0x20..=0x7E).contains(&b)
 }
 
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Access {
+    None,
+    Read,
+    Write,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct BusError;
+
 pub struct Bus {
     pub apu: Apu,
     pub brightness: u8,
     pub debug_out: Vec<u8>,
+    flat: bool,
     pub irq_enable: u16,
     pub irq_pending: u16,
     pub line: u32,
@@ -86,6 +98,7 @@ impl Bus {
             apu: Apu::new(),
             brightness: 255,
             debug_out: Vec::new(),
+            flat: false,
             irq_enable: 0,
             irq_pending: 0,
             line: 0,
@@ -101,32 +114,69 @@ impl Bus {
         }
     }
 
+    pub fn flat(image: Vec<u8>) -> Self {
+        Self {
+            flat: true,
+            ..Self::new(image)
+        }
+    }
+
     pub fn mode(&self) -> &'static vdp::Mode {
         &vdp::MODES[self.mode as usize]
     }
 
     pub fn read_u8(&self, a: u32) -> u8 {
-        self.read(a, 1) as u8
+        self.read(a, 1).unwrap_or(0) as u8
     }
 
     pub fn read_u16(&self, a: u32) -> u16 {
-        self.read(a, 2) as u16
+        self.read(a, 2).unwrap_or(0) as u16
     }
 
     pub fn read_u32(&self, a: u32) -> u32 {
-        self.read(a, 4)
+        self.read(a, 4).unwrap_or(0)
     }
 
     pub fn write_u8(&mut self, a: u32, v: u8) {
-        self.write(a, v as u32, 1)
+        let _ = self.write(a, v as u32, 1);
     }
 
     pub fn write_u16(&mut self, a: u32, v: u16) {
-        self.write(a, v as u32, 2)
+        let _ = self.write(a, v as u32, 2);
     }
 
     pub fn write_u32(&mut self, a: u32, v: u32) {
-        self.write(a, v, 4)
+        let _ = self.write(a, v, 4);
+    }
+
+    #[inline(always)]
+    fn access(&self, a: u32) -> Access {
+        let within = |base: u32, size: u32| a.wrapping_sub(base) < size;
+
+        if self.flat || within(RAM_BASE, RAM_SIZE) {
+            Access::Write
+        } else if within(CART_BASE, CART_SIZE) || within(0, BIOS_SIZE) {
+            Access::Read
+        } else if within(VRAM_BASE, VRAM_SIZE)
+            || within(PALETTE_BASE, PALETTE_SIZE)
+            || within(HI_TILES_BASE, HI_TILES_SIZE)
+            || within(MMIO_BASE, MMIO_SIZE)
+        {
+            Access::Write
+        } else {
+            Access::None
+        }
+    }
+
+    #[inline(always)]
+    fn check(&self, address: u32, bytes: usize, need: Access) -> Result<(), BusError> {
+        let last = address.wrapping_add(bytes as u32 - 1);
+
+        if self.access(address) >= need && self.access(last) >= need {
+            Ok(())
+        } else {
+            Err(BusError)
+        }
     }
 
     fn mmio_reg(&self, slot: u32) -> u16 {
@@ -148,7 +198,9 @@ impl Bus {
         }
     }
 
-    fn read(&self, address: u32, bytes: usize) -> u32 {
+    pub fn read(&self, address: u32, bytes: usize) -> Result<u32, BusError> {
+        self.check(address, bytes, Access::Read)?;
+
         let mut v = 0u32;
 
         for i in 0..bytes {
@@ -167,10 +219,12 @@ impl Bus {
             v = (v << 8) | b as u32;
         }
 
-        v
+        Ok(v)
     }
 
-    fn write(&mut self, address: u32, value: u32, bytes: usize) {
+    pub fn write(&mut self, address: u32, value: u32, bytes: usize) -> Result<(), BusError> {
+        self.check(address, bytes, Access::Write)?;
+
         for i in 0..bytes {
             let a = address.wrapping_add(i as u32);
 
@@ -181,7 +235,7 @@ impl Bus {
         }
 
         if (AUDIO_BASE..AUDIO_END).contains(&address) {
-            return;
+            return Ok(());
         }
 
         if address >= MMIO_BASE {
@@ -207,7 +261,7 @@ impl Bus {
                 _ => {}
             }
 
-            return;
+            return Ok(());
         }
 
         for i in 0..bytes {
@@ -217,6 +271,8 @@ impl Bus {
                 *b = (value >> (8 * (bytes - 1 - i))) as u8;
             }
         }
+
+        Ok(())
     }
 }
 
@@ -363,6 +419,122 @@ mod tests {
         assert_eq!(b.read_u8(AUDIO_BASE), 0x71);
         assert_eq!(b.read_u8(AUDIO_BASE + 1), 0x01);
         assert_eq!(b.read_u16(AUDIO_BASE), 0x7101);
+    }
+
+    #[test]
+    fn rom_windows_read_but_refuse_writes() {
+        let mut b = Bus::new(vec![0x12, 0x34, 0x56, 0x78]);
+
+        b.mem[CART_BASE as usize] = 0x9A;
+
+        assert_eq!(b.read(0, 4), Ok(0x1234_5678));
+        assert_eq!(b.read(CART_BASE, 1), Ok(0x9A));
+        assert_eq!(
+            b.read(BIOS_SIZE - 4, 4),
+            Ok(0),
+            "the window past the image is still rom"
+        );
+
+        for a in [0, 0x70, 0x78, BIOS_SIZE - 1, CART_BASE, RAM_BASE - 1] {
+            assert_eq!(b.write(a, 0xFF, 1), Err(BusError), "{a:#010x}");
+        }
+
+        assert_eq!(
+            b.mem[..4],
+            [0x12, 0x34, 0x56, 0x78],
+            "a refused write landed"
+        );
+        assert_eq!(b.mem[CART_BASE as usize], 0x9A, "a refused write landed");
+    }
+
+    #[test]
+    fn unmapped_addresses_fault_on_read_and_write() {
+        let mut b = bus();
+
+        for a in [
+            BIOS_SIZE,
+            CART_BASE - 1,
+            RAM_BASE + RAM_SIZE,
+            VRAM_BASE - 1,
+            PALETTE_BASE + PALETTE_SIZE,
+            HI_TILES_BASE - 1,
+            MEM_END,
+            MMIO_BASE - 1,
+            MMIO_BASE + MMIO_SIZE,
+            u32::MAX,
+        ] {
+            assert_eq!(b.read(a, 1), Err(BusError), "read {a:#010x}");
+            assert_eq!(b.write(a, 0, 1), Err(BusError), "write {a:#010x}");
+        }
+    }
+
+    #[test]
+    fn every_mapped_region_reads_and_writes_at_both_ends() {
+        let mut b = bus();
+
+        for (base, size) in [
+            (RAM_BASE, RAM_SIZE),
+            (VRAM_BASE, VRAM_SIZE),
+            (PALETTE_BASE, PALETTE_SIZE),
+            (HI_TILES_BASE, HI_TILES_SIZE),
+        ] {
+            for a in [base, base + size - 4] {
+                assert_eq!(b.write(a, 0xDEAD_BEEF, 4), Ok(()), "write {a:#010x}");
+                assert_eq!(b.read(a, 4), Ok(0xDEAD_BEEF), "read {a:#010x}");
+            }
+        }
+
+        assert_eq!(b.read(MMIO_BASE + MMIO_SIZE - 4, 4), Ok(0));
+        assert_eq!(b.write(MMIO_BASE + MMIO_SIZE - 4, 0, 4), Ok(()));
+    }
+
+    #[test]
+    fn an_access_straddling_a_region_edge_faults_whole() {
+        let mut b = bus();
+        let end = RAM_BASE + RAM_SIZE;
+
+        assert_eq!(b.read(end - 2, 4), Err(BusError));
+        assert_eq!(b.write(end - 2, 0xAABB_CCDD, 4), Err(BusError));
+        assert_eq!(
+            b.mem[end as usize - 2..end as usize],
+            [0, 0],
+            "the mapped half of a faulting write landed"
+        );
+
+        assert_eq!(
+            b.write(RAM_BASE - 2, 0xAABB_CCDD, 4),
+            Err(BusError),
+            "a write that starts in cart rom reached ram"
+        );
+        assert_eq!(b.read(RAM_BASE - 2, 4), Ok(0), "rom into ram reads through");
+        assert_eq!(
+            b.read(u32::MAX - 1, 4),
+            Err(BusError),
+            "wrapped past the top"
+        );
+    }
+
+    #[test]
+    fn host_side_peeks_and_pokes_never_fault() {
+        let mut b = bus();
+
+        b.write_u32(MEM_END, 0xDEAD_BEEF);
+        b.write_u8(0, 0xFF);
+
+        assert_eq!(b.read_u32(MEM_END), 0);
+        assert_eq!(b.read_u8(0), 0, "a host poke wrote through to rom");
+    }
+
+    #[test]
+    fn a_flat_bus_is_writable_everywhere_and_never_faults() {
+        let mut b = Bus::flat(vec![0; 8]);
+
+        assert_eq!(b.write(0x3F0, 0x1234_5678, 4), Ok(()));
+        assert_eq!(b.read(0x3F0, 4), Ok(0x1234_5678));
+        assert_eq!(b.write(0x0010_0004, 1, 4), Ok(()));
+        assert_eq!(b.read(0x0010_0004, 4), Ok(1));
+        assert_eq!(b.write(MEM_END, 1, 4), Ok(()));
+        assert_eq!(b.read(MEM_END, 4), Ok(0));
     }
 
     #[test]

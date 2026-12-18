@@ -1,8 +1,10 @@
 #include "v68.h"
 
-V68_INTERRUPT static void on_line(void) {
-    *V68_IRQ_ACK = V68_IRQ_LINE;
+static void on_line(u16 line) {
+    (void)line;
 }
+
+static void on_vblank(void) {}
 
 void main(void) {
     u8 n = V68_VRAM[0];
@@ -11,9 +13,8 @@ void main(void) {
     v68_puts("boot\n");
 
     if (n < 2) {
-        v68_irq_init();
-        v68_vblank_enable();
-        V68_VEC_LINE = (u32)on_line;
+        v68_vblank_enable(on_vblank);
+        V68_SYS->hblank = on_line;
         v68_mode(V68_MODE_HI);
 
         v68_reset();

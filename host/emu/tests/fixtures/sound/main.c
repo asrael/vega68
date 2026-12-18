@@ -23,8 +23,7 @@ static const V68_Section body[] = { { .tracks = tracks, .track_count = 4, .bar_f
 static const V68_Song song = { .sections = body, .section_count = 1, .loop_section = 0 };
 
 void main(void) {
-    v68_irq_init();
-    v68_vblank_enable();
+    v68_vblank_enable(0);
 
     if (v68_song_start(&song) != 0) {
         *V68_DEBUG_PUTC = 0x04;

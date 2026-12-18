@@ -137,7 +137,39 @@ fn line_irq_fires(compare: u16, interval: u16, line: u32, visible: u32) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bus::{DEBUG_PUTC, IRQ_ACK, IRQ_ENABLE, RAM_BASE, RAM_SIZE, STACK_TOP};
     use crate::cart::{HEADER_LEN, test_bios, test_cart};
+
+    const BOOT: usize = 0x100;
+    const CART_RAM: u32 = STACK_TOP;
+    const ENTRY: u32 = CART_BASE + HEADER_LEN as u32;
+    const HANDLER: usize = 0x110;
+    const VOID: u32 = 0x0080_0000;
+
+    fn abs(opcode: &[u8], address: u32) -> Vec<u8> {
+        [opcode, &address.to_be_bytes()].concat()
+    }
+
+    fn bios_with_handler(vector: usize, handler: &[u8]) -> Vec<u8> {
+        let mut bios = vec![0u8; 0x200];
+
+        bios[0..4].copy_from_slice(&STACK_TOP.to_be_bytes());
+        bios[4..8].copy_from_slice(&(BOOT as u32).to_be_bytes());
+        bios[vector * 4..vector * 4 + 4].copy_from_slice(&(HANDLER as u32).to_be_bytes());
+        bios[BOOT..BOOT + 2].copy_from_slice(&[0x4e, 0xf9]); // jmp cart entry
+        bios[BOOT + 2..BOOT + 6].copy_from_slice(&ENTRY.to_be_bytes());
+        bios[HANDLER..HANDLER + handler.len()].copy_from_slice(handler);
+
+        bios
+    }
+
+    fn shout() -> Vec<u8> {
+        [
+            abs(&[0x33, 0xfc, 0x00, 0x21], DEBUG_PUTC), // move.w #'!', DEBUG_PUTC
+            vec![0x60, 0xfe],                           // bra.s .
+        ]
+        .concat()
+    }
 
     #[test]
     fn boots_bios_vectors() {
@@ -150,26 +182,13 @@ mod tests {
 
     #[test]
     fn surfaced_traps_vector_through_the_table() {
-        const HANDLER: usize = 0x100;
-
         for (opcode, vector) in [
             ([0x4a, 0xfc], 4usize), // illegal
             ([0x4e, 0x40], 32),     // trap #0
             ([0xa0, 0x00], 10),     // A-line
             ([0xf2, 0x00], 11),     // F-line: fmove on a core with no FPU
         ] {
-            let entry = CART_BASE + HEADER_LEN as u32;
-            let mut bios = vec![0u8; 0x200];
-
-            bios[0..4].copy_from_slice(&crate::bus::STACK_TOP.to_be_bytes());
-            bios[4..8].copy_from_slice(&8u32.to_be_bytes());
-            bios[8..10].copy_from_slice(&[0x4e, 0xf9]); // jmp cart entry
-            bios[10..14].copy_from_slice(&entry.to_be_bytes());
-            bios[vector * 4..vector * 4 + 4].copy_from_slice(&(HANDLER as u32).to_be_bytes());
-            bios[HANDLER..HANDLER + 4].copy_from_slice(&[0x33, 0xfc, 0x00, 0x21]); // move.w #'!', DEBUG_PUTC
-            bios[HANDLER + 4..HANDLER + 8].copy_from_slice(&crate::bus::DEBUG_PUTC.to_be_bytes());
-            bios[HANDLER + 8..HANDLER + 10].copy_from_slice(&[0x60, 0xfe]); // bra.s .
-
+            let bios = bios_with_handler(vector, &shout());
             let cart = test_cart(&[opcode[0], opcode[1], 0x60, 0xfe]);
             let mut m = System::new(&bios, &cart).unwrap();
 
@@ -178,6 +197,132 @@ mod tests {
             assert_eq!(
                 m.bus.debug_out, b"!",
                 "vector {vector} was never taken; the opcode ran as a no-op"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bad_access_takes_the_bus_error_vector_at_the_faulting_instruction() {
+        let handler = [abs(&[0x23, 0xef, 0x00, 0x02], CART_RAM), shout()].concat();
+
+        for (what, opcode, target, pc) in [
+            ("write to nothing", [0x33, 0xc0], VOID, ENTRY),
+            ("read of nothing", [0x30, 0x39], VOID, ENTRY),
+            ("write to a bios vector", [0x23, 0xc0], 0x78, ENTRY),
+            ("write to cart rom", [0x33, 0xc0], CART_BASE, ENTRY),
+            (
+                "write past the end of ram",
+                [0x33, 0xc0],
+                RAM_BASE + RAM_SIZE,
+                ENTRY,
+            ),
+            ("jump into nothing", [0x4e, 0xf9], VOID, VOID),
+        ] {
+            let code = [abs(&opcode, target), vec![0x60, 0xfe]].concat();
+            let mut m = System::new(&bios_with_handler(2, &handler), &test_cart(&code)).unwrap();
+            let before = m.bus.mem[..0x200].to_vec();
+
+            m.run_frame();
+
+            assert_eq!(m.bus.debug_out, b"!", "{what} did not raise a bus error");
+            assert_eq!(
+                m.bus.read_u32(CART_RAM),
+                pc,
+                "{what}: the frame does not point at the faulting instruction"
+            );
+            assert_eq!(
+                m.bus.mem[..0x200],
+                before[..],
+                "{what} changed the bios rom"
+            );
+            assert!(!m.cpu.halted, "{what} halted the cpu");
+        }
+    }
+
+    #[test]
+    fn a_bus_error_with_nowhere_to_stack_its_frame_halts_the_cpu() {
+        let code = [
+            abs(&[0x2e, 0x7c], VOID),
+            abs(&[0x33, 0xc0], VOID),
+            vec![0x60, 0xfe],
+        ]
+        .concat();
+        let handler = [abs(&[0x33, 0xfc, 0x00, 0x21], DEBUG_PUTC), vec![0x60, 0xf6]].concat();
+        let mut m = System::new(&bios_with_handler(2, &handler), &test_cart(&code)).unwrap();
+
+        m.run_frame();
+
+        assert!(m.cpu.halted, "a double bus fault left the cpu running");
+        assert!(
+            m.bus.debug_out.len() <= 1,
+            "the handler ran on past the one instruction musashi had already vectored to"
+        );
+
+        let retired = m.cpu.retired;
+
+        m.run_frame();
+        assert_eq!(m.cpu.retired, retired, "a halted cpu kept executing");
+
+        m.reload(&test_cart(&[0x60, 0xfe])).unwrap();
+        m.run_frame();
+
+        assert!(!m.cpu.halted, "reset did not clear the halt");
+        assert!(m.cpu.retired > retired, "the cpu did not run after reset");
+    }
+
+    #[test]
+    fn stop_sleeps_until_the_next_interrupt_and_retires_nothing_meanwhile() {
+        let code = [
+            abs(&[0x33, 0xfc, 0x00, 0x01], IRQ_ENABLE),
+            vec![0x4e, 0x72, 0x20, 0x00],
+            abs(&[0x33, 0xfc, 0x00, 0x21], DEBUG_PUTC),
+            vec![0x60, 0xf2],
+        ]
+        .concat();
+        let handler = [abs(&[0x33, 0xfc, 0x00, 0x01], IRQ_ACK), vec![0x4e, 0x73]].concat();
+        let mut m = System::new(&bios_with_handler(30, &handler), &test_cart(&code)).unwrap();
+
+        for _ in 0..3 {
+            m.run_frame();
+        }
+
+        assert_eq!(m.bus.debug_out, b"!!!", "one wake per vblank");
+        assert_eq!(
+            m.cpu.full_retired, 0,
+            "a line cut short by stop counted as one that ran to its end"
+        );
+        assert!(
+            m.cpu.retired < 32,
+            "a stopped cpu retired {} instructions in three frames",
+            m.cpu.retired
+        );
+    }
+
+    #[test]
+    fn only_lines_the_cpu_ran_start_to_finish_count_as_full() {
+        let budget = (vdp::LO.lines as i32 * LINE_CYCLES) as u64;
+        let mut busy = System::new(&test_bios(), &test_cart(&[0x52, 0x80, 0x60, 0xfc])).unwrap();
+
+        busy.run_frame();
+
+        assert_eq!(busy.cpu.full_retired, busy.cpu.retired);
+        assert!(
+            (budget..budget + 64).contains(&busy.cpu.full_cycles),
+            "{} cycles counted for a frame of {budget}",
+            busy.cpu.full_cycles
+        );
+
+        for (what, code) in [
+            ("bra.s .", vec![0x60, 0xfe]),
+            ("jmp to itself", abs(&[0x4e, 0xf9], ENTRY)),
+        ] {
+            let mut idle = System::new(&test_bios(), &test_cart(&code)).unwrap();
+
+            idle.run_frame();
+
+            assert_eq!(
+                idle.cpu.full_retired, 0,
+                "musashi skips {what} to the end of the line, but it counted as running"
             );
         }
     }

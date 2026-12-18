@@ -5,6 +5,7 @@
 #include "afx.h"
 #include "gfx.h"
 #include "math.h"
+#include "mem.h"
 #include "sys.h"
 #include "types.h"
 // IWYU pragma: end_exports

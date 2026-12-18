@@ -9,7 +9,9 @@ MEMORY {
 __stack_top = ORIGIN(RAM) + LENGTH(RAM);
 
 SECTIONS {
-  .vectors : { KEEP(*(.vectors)) . = 0x400; } > ROM
+  .vectors : { KEEP(*(.vectors)) . = 0x400; KEEP(*(.entry)) } > ROM
+
+  .sysvars (NOLOAD) : { . += 0x100; } > RAM
 
   INCLUDE sections.ld
 

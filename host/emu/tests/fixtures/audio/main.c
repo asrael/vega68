@@ -1,6 +1,9 @@
 #include "v68.h"
 
 void main(void) {
+    v68_vblank_enable(0);
+    v68_vsync();
+
     volatile u8 *ch = V68_AUDIO_CH(0);
 
     ch[0x00] = 0x01;
