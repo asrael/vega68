@@ -4,7 +4,7 @@ static volatile i32 divisor = 1000;
 static volatile i64 dividend = -100000000000;
 static volatile u32 quarter = 256;
 
-void main(void) {
+int main(void) {
     u32 q = quarter;
 
     if (v68_divs(dividend, divisor) == -100000000 && v68_divs(-dividend, divisor) == 100000000)
@@ -17,5 +17,5 @@ void main(void) {
     if (v68_fcos(0 * q) == 65536 && v68_fcos(q) == 0 && v68_fcos(2 * q) == -65536)
         v68_puts("fcos ok\n");
 
-    *V68_DEBUG_PUTC = 0x04;
+    return 0;
 }

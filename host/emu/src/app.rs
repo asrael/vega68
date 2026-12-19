@@ -32,10 +32,10 @@ impl App {
         }
     }
 
-    pub fn run(mut self) {
+    pub fn run(mut self) -> i32 {
         loop {
             if !self.platform.poll(&mut self.input) {
-                return;
+                return 0;
             }
 
             let now = Instant::now();
@@ -66,6 +66,10 @@ impl App {
                 self.system.bus.mouse_btn = buttons;
                 self.system.run_frame();
 
+                if let Some(code) = self.system.bus.exit {
+                    return code as i32;
+                }
+
                 if let Some(a) = &self.audio {
                     a.push(&self.system.bus.apu.frame);
                 }
@@ -88,7 +92,7 @@ impl App {
         }
     }
 
-    pub fn run_headless(mut system: System, frames: u64, mut watch: Option<Watch>) {
+    pub fn run_headless(mut system: System, frames: u64, mut watch: Option<Watch>) -> i32 {
         let mut frame = vec![0u32; HI.w * HI.h];
 
         for i in 0..frames {
@@ -108,6 +112,12 @@ impl App {
                         .flat_map(|p| p.to_le_bytes())
                 )
             );
+
+            if let Some(code) = system.bus.exit {
+                return code as i32;
+            }
         }
+
+        0
     }
 }

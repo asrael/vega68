@@ -57,8 +57,7 @@ mod tests {
     use std::fs::File;
     use std::time::Duration;
 
-    use vega68::cart::{HEADER_LEN, MAGIC, VECTORS_LEN, VERSION};
-    use vega68::system::RESET_RELOAD;
+    use vega68::cart::{HEADER_LEN, MAGIC, VECTORS_LEN};
 
     fn cart(code: &[u8]) -> Vec<u8> {
         [
@@ -66,7 +65,6 @@ mod tests {
             &(HEADER_LEN as u32).to_be_bytes(),
             &[0; VECTORS_LEN - 8],
             &MAGIC,
-            &VERSION.to_be_bytes(),
             code,
         ]
         .concat()
@@ -103,18 +101,19 @@ mod tests {
                 save(bytes);
             }
 
+            sys.bus.exit = Some(9);
             watch.poll(&mut sys);
 
-            assert_eq!(sys.bus.reset_reason == RESET_RELOAD, reloads, "{what}");
+            assert_eq!(sys.bus.exit.is_none(), reloads, "{what}");
         }
 
-        sys.bus.reset_reason = 0;
+        sys.bus.exit = Some(9);
         std::fs::remove_file(&path).unwrap();
         watch.poll(&mut sys);
         std::fs::create_dir(&path).unwrap();
         watch.poll(&mut sys);
         std::fs::remove_dir(&path).unwrap();
 
-        assert_eq!(sys.bus.reset_reason, 0, "a file that went away reloaded");
+        assert_eq!(sys.bus.exit, Some(9), "a file that went away reloaded");
     }
 }

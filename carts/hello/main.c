@@ -14,7 +14,7 @@ static const u8 font[9][8] = {
 
 static const u8 text[12] = { 4, 2, 5, 5, 6, 0, 7, 2, 3, 1, 8, 9 };
 
-void main(void) {
+int main(void) {
     V68_PALETTE[0] = 0x00102040;
     V68_PALETTE[1] = 0x00FFFFFF;
 
@@ -25,4 +25,9 @@ void main(void) {
 
     for (i32 i = 0; i < 12; i++)
         V68_TILEMAPS[0].cell[11][14 + i] = text[i];
+
+    v68_vblank_enable(0);
+
+    while (true)
+        v68_vsync();
 }

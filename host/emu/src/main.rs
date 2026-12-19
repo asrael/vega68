@@ -74,8 +74,10 @@ fn main() {
         }
     };
 
-    match headless {
+    let code = match headless {
         Some(frames) => App::run_headless(system, frames, watch),
         None => App::new(system, scale, watch).run(),
-    }
+    };
+
+    std::process::exit(code);
 }

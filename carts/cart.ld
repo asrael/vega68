@@ -12,7 +12,6 @@ SECTIONS {
   .vectors : {
     KEEP(*(.vectors))
     LONG(0x56363800)
-    LONG(0)
   } > ROM
 
   .text : {

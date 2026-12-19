@@ -71,7 +71,7 @@ static const V68_Song b13 = { s_b13, 1, 0 };
 static const V68_Song b14 = { s_b14, 1, 0 };
 static const V68_Song b15 = { s_b15, 1, 0 };
 
-void main(void) {
+int main(void) {
     if (v68_song_start(&ok) == 0)
         v68_puts("parse ok\n");
     v68_song_stop();
@@ -83,6 +83,5 @@ void main(void) {
         v68_song_start(&b13) < 0 && v68_song_start(&b14) < 0 && v68_song_start(&b15) < 0)
         v68_puts("rejects ok\n");
 
-    *V68_DEBUG_PUTC = 0x04;
-    while (true) {}
+    return 0;
 }

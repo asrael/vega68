@@ -33,18 +33,14 @@ static const V68_Section sections[] = {
 };
 static const V68_Song song = { .sections = sections, .section_count = 2, .loop_section = 0 };
 
-void main(void) {
+int main(void) {
     v68_vblank_enable(0);
 
-    if (v68_song_start(&song) != 0) {
-        *V68_DEBUG_PUTC = 0x04;
-        while (true) {}
-    }
+    if (v68_song_start(&song) != 0) return 1;
 
     for (i32 i = 0; i < 78; i++)
-        v68_wait_vblank();
+        v68_vsync();
 
     v68_puts("ok\n");
-    *V68_DEBUG_PUTC = 0x04;
-    while (true) {}
+    return 0;
 }

@@ -5,8 +5,6 @@ use crate::vdp;
 
 pub const LINE_CYCLES: i32 = 9_033;
 
-pub const RESET_RELOAD: u16 = 2;
-
 pub struct System {
     pub bus: Bus,
     pub cpu: Cpu,
@@ -47,9 +45,9 @@ impl System {
         self.bus.line_compare = 0;
         self.bus.line_interval = 0;
         self.bus.brightness = 255;
+        self.bus.exit = None;
         self.bus.mode = 0;
         self.bus.mode_next = 0;
-        self.bus.reset_reason = RESET_RELOAD;
 
         self.cpu.reset(&mut self.bus);
 
@@ -368,16 +366,13 @@ mod tests {
         m.bus.line_compare = 123;
         m.bus.line_interval = 5;
         m.bus.brightness = 10;
+        m.bus.exit = Some(3);
         m.bus.mode = 1;
         m.bus.mode_next = 1;
         m.bus.write_u8(crate::bus::AUDIO_BASE, 0xFF);
 
         m.reload(&new_cart).unwrap();
 
-        assert_eq!(
-            m.bus.reset_reason, RESET_RELOAD,
-            "reset_reason is not V68_RESET_RELOAD"
-        );
         assert_eq!(
             &m.bus.mem[CART_BASE as usize..CART_BASE as usize + new_cart.len()],
             &new_cart[..],
@@ -389,6 +384,7 @@ mod tests {
         assert_eq!(m.bus.line_compare, 0, "line_compare not reset");
         assert_eq!(m.bus.line_interval, 0, "line_interval not reset");
         assert_eq!(m.bus.brightness, 255, "brightness not reset");
+        assert_eq!(m.bus.exit, None, "exit code not reset");
         assert_eq!(m.bus.mode, 0, "mode not reset");
         assert_eq!(m.bus.mode_next, 0, "mode_next not reset");
         assert_eq!(
@@ -549,7 +545,6 @@ mod tests {
         let mut m = System::new(&test_cart(&[0x60, 0xfe])).unwrap();
         let noinit_addr = SCRATCH as usize;
 
-        m.bus.reset_reason = 1;
         m.bus.mem[noinit_addr] = 0xCD;
         let cart_before =
             m.bus.mem[CART_BASE as usize..CART_BASE as usize + HEADER_LEN + 2].to_vec();
@@ -564,10 +559,6 @@ mod tests {
             System::new(&bad).err(),
             Some(CartError::BadMagic),
             "a machine booted a malformed image"
-        );
-        assert_eq!(
-            m.bus.reset_reason, 1,
-            "reset_reason changed on a rejected image"
         );
         assert_eq!(
             m.bus.mem[noinit_addr], 0xCD,

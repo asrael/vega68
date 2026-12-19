@@ -1,6 +1,6 @@
 mod common;
 
-use common::{DONE, MAX_FRAMES, assert_cart, boot, fnv1a64, run_until};
+use common::{MAX_FRAMES, assert_cart, boot, fnv1a64, run_until};
 use vega68::bus::{self, PAD_A, PAD_B, VRAM_BASE};
 use vega68::{System, vdp};
 
@@ -29,7 +29,7 @@ fn devkit_headers_agree_with_the_emulator() {
         ("V68_MOUSE_Y", bus::MOUSE_Y),
         ("V68_MOUSE_BTN", bus::MOUSE_BTN),
         ("V68_DEBUG_PUTC", bus::DEBUG_PUTC),
-        ("V68_RESET_REASON", bus::RESET_REASON),
+        ("V68_EXIT", bus::EXIT),
         ("V68_AUDIO_CH(0)", bus::AUDIO_BASE),
         ("V68_AUDIO_KEYON", bus::AUDIO_GLOBAL),
         ("V68_VBLANK", 0x8000),
@@ -81,7 +81,7 @@ fn sound_devkit_plays_a_song_and_every_frame_matches_the_golden() {
     let mut heard = Vec::new();
 
     for frame in 0.. {
-        if sys.bus.debug_out.contains(&DONE) {
+        if sys.bus.exit.is_some() {
             break;
         }
 
@@ -93,7 +93,8 @@ fn sound_devkit_plays_a_song_and_every_frame_matches_the_golden() {
 
     let peak = heard.iter().map(|&s| s.abs()).max().unwrap();
 
-    assert_eq!(sys.bus.debug_out, b"ok\n\x04");
+    assert_eq!(sys.bus.debug_out, b"ok\n");
+    assert_eq!(sys.bus.exit, Some(0));
     assert!(peak > 300, "the song is inaudible (peak {peak})");
     assert_eq!(
         fnv1a64(&heard),
@@ -301,6 +302,6 @@ fn waiting_for_vblank_stops_the_cpu() {
     assert!(per_frame > 0, "the cart stopped answering vblank");
     assert!(
         per_frame < 100,
-        "an idle cart retired {per_frame} instructions a frame; v68_wait_vblank is spinning"
+        "an idle cart retired {per_frame} instructions a frame; v68_vsync is spinning"
     );
 }

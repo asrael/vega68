@@ -26,7 +26,7 @@ static void draw(void) {
     v68_sprite(0, (V68_SpriteDesc){ .x = 300, .y = 200, .tile = 1000, .w = 40, .h = 40 });
 }
 
-void main(void) {
+int main(void) {
     u8 mode = V68_MODE_HI;
     u16 held = 0;
     bool follow = false;
@@ -53,12 +53,10 @@ void main(void) {
         v68_puts("ok\n");
     }
 
-    *V68_DEBUG_PUTC = 0x04;
-
     while (true) {
         u16 pad = *V68_PAD_1;
 
-        v68_wait_vblank();
+        v68_vsync();
 
         if (pad & ~held & V68_PAD_A) {
             mode = !mode;

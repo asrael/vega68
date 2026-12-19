@@ -1,18 +1,15 @@
 use crate::bus::CART_SIZE;
 
 pub const BUNDLE_MAGIC: [u8; 8] = *b"V68BNDL\0";
-pub const HEADER_LEN: usize = VECTORS_LEN + 8;
+pub const HEADER_LEN: usize = VECTORS_LEN + 4;
 pub const MAGIC: [u8; 4] = *b"V68\0";
 pub const VECTORS_LEN: usize = 0x400;
-pub const VERSION: u32 = 0;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CartError {
     BadEntry(u32),
     BadFooter,
     BadMagic,
-    BadVersion(u32),
-    Empty,
     OddEntry(u32),
     TooLarge(usize),
     Truncated,
@@ -24,8 +21,6 @@ impl std::fmt::Display for CartError {
             Self::BadEntry(entry) => write!(f, "entry {entry:#010x} is outside the cart image"),
             Self::BadFooter => f.write_str("bundled cart length exceeds the executable"),
             Self::BadMagic => f.write_str("not a .v68 cart (bad magic)"),
-            Self::BadVersion(version) => write!(f, "cart format version {version} is unsupported"),
-            Self::Empty => f.write_str("entry is 0"),
             Self::OddEntry(entry) => write!(f, "entry {entry:#010x} is odd"),
             Self::TooLarge(len) => write!(f, "{len} bytes, over the {CART_SIZE}-byte cart window"),
             Self::Truncated => f.write_str("truncated"),
@@ -66,18 +61,7 @@ pub fn parse(file: &[u8]) -> Result<u32, CartError> {
         return Err(CartError::TooLarge(file.len()));
     }
 
-    let be32 = |o: usize| u32::from_be_bytes(file[o..o + 4].try_into().unwrap());
-    let version = be32(VECTORS_LEN + 4);
-
-    if version != VERSION {
-        return Err(CartError::BadVersion(version));
-    }
-
-    let entry = be32(4);
-
-    if entry == 0 {
-        return Err(CartError::Empty);
-    }
+    let entry = u32::from_be_bytes(file[4..8].try_into().unwrap());
 
     if !(HEADER_LEN..file.len()).contains(&(entry as usize)) {
         return Err(CartError::BadEntry(entry));
@@ -99,7 +83,6 @@ pub(crate) fn test_cart(code: &[u8]) -> Vec<u8> {
         &(HEADER_LEN as u32).to_be_bytes(),
         &[0; VECTORS_LEN - 8],
         &MAGIC,
-        &VERSION.to_be_bytes(),
         code,
     ]
     .concat()
@@ -162,19 +145,13 @@ mod tests {
             (with(VECTORS_LEN, b"X"), CartError::BadMagic, "bad magic"),
             (huge, CartError::TooLarge(0x0100_0001), "16777217 bytes"),
             (
-                with(VECTORS_LEN + 7, &[1]),
-                CartError::BadVersion(1),
-                "version 1",
-            ),
-            (entry(0), CartError::Empty, "entry is 0"),
-            (
                 entry(ENTRY + 1),
                 CartError::OddEntry(ENTRY + 1),
-                "0x00000409 is odd",
+                "0x00000405 is odd",
             ),
         ];
 
-        for e in [1, 8, ENTRY - 4, ENTRY + 2, CART_SIZE, u32::MAX] {
+        for e in [0, 1, 8, ENTRY - 4, ENTRY + 2, CART_SIZE, u32::MAX] {
             bad.push((entry(e), CartError::BadEntry(e), "is outside the cart"));
         }
 

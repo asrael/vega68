@@ -31,7 +31,7 @@ pub const MOUSE_Y: u32 = 0xFF00_010C;
 pub const PAD_1: u32 = 0xFF00_0100;
 pub const PAD_2: u32 = 0xFF00_0104;
 pub const DEBUG_PUTC: u32 = 0xFF00_0200;
-pub const RESET_REASON: u32 = 0xFF00_0300;
+pub const EXIT: u32 = 0xFF00_0304;
 
 pub const MOUSE_L: u16 = 0x0001;
 pub const MOUSE_R: u16 = 0x0002;
@@ -69,6 +69,7 @@ pub struct Bus {
     pub apu: Apu,
     pub brightness: u8,
     pub debug_out: Vec<u8>,
+    pub exit: Option<u8>,
     flat: bool,
     pub irq_enable: u16,
     pub irq_pending: u16,
@@ -81,7 +82,6 @@ pub struct Bus {
     pub mouse: [u16; 2],
     pub mouse_btn: u16,
     pub pads: [u16; 2],
-    pub reset_reason: u16,
 }
 
 impl Default for Bus {
@@ -90,6 +90,7 @@ impl Default for Bus {
             apu: Apu::new(),
             brightness: 255,
             debug_out: Vec::new(),
+            exit: None,
             flat: false,
             irq_enable: 0,
             irq_pending: 0,
@@ -102,7 +103,6 @@ impl Default for Bus {
             mouse: [0; 2],
             mouse_btn: 0,
             pads: [0; 2],
-            reset_reason: 0,
         }
     }
 }
@@ -191,7 +191,6 @@ impl Bus {
             MOUSE_Y => self.mouse[1],
             PAD_1 => self.pads[0],
             PAD_2 => self.pads[1],
-            RESET_REASON => self.reset_reason,
             _ => 0,
         }
     }
@@ -255,7 +254,7 @@ impl Bus {
                         eprint!("{}", b as char);
                     }
                 }
-                RESET_REASON => self.reset_reason = value as u16,
+                EXIT => self.exit = Some(value as u8),
                 _ => {}
             }
 
@@ -365,6 +364,17 @@ mod tests {
         }
 
         assert_eq!(b.debug_out.len(), DEBUG_OUT_CAP);
+    }
+
+    #[test]
+    fn an_exit_write_latches_its_code() {
+        let mut b = bus();
+
+        assert_eq!(b.exit, None);
+
+        b.write_u16(EXIT, 7);
+
+        assert_eq!(b.exit, Some(7));
     }
 
     #[test]

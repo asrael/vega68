@@ -14,17 +14,13 @@
 #define V68_PAD_1         ((volatile u16 *)0xFF000100)
 #define V68_PAD_2         ((volatile u16 *)0xFF000104)
 #define V68_DEBUG_PUTC    ((volatile u16 *)0xFF000200)
-#define V68_RESET_REASON  ((volatile u16 *)0xFF000300)
+#define V68_EXIT          ((volatile u16 *)0xFF000304)
 
 #define V68_VBLANK    0x8000
 #define V68_LINE_MASK 0x01FF
 
 #define V68_IRQ_VBLANK 0x0001
 #define V68_IRQ_LINE   0x0002
-
-#define V68_RESET_COLD   0
-#define V68_RESET_WARM   1
-#define V68_RESET_RELOAD 2
 
 #define V68_MOUSE_L 0x0001
 #define V68_MOUSE_R 0x0002
@@ -42,21 +38,16 @@
 #define V68_PAD_L      0x0400
 #define V68_PAD_R      0x0800
 
+extern void (*v68_sound_hook)(void);
+
+void __attribute__((noreturn)) v68_exit(i32 code);
 void v68_hblank_enable(u16 first, u16 every, void (*hook)(u16 line));
-void __attribute__((noreturn)) v68_monitor(const char *msg);
-void __attribute__((noreturn)) v68_reset(void);
-void v68_sound_tick(void);
 void v68_vblank_enable(void (*hook)(void));
 void v68_vsync(void);
 
 static inline void v68_puts(const char *s) {
     while (s && *s)
         *V68_DEBUG_PUTC = *s++;
-}
-
-static inline void v68_wait_vblank(void) {
-    v68_vsync();
-    v68_sound_tick();
 }
 
 #endif

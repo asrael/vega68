@@ -97,7 +97,7 @@ static __attribute__((noinline)) bool zeroes(void) {
     return true;
 }
 
-void main(void) {
+int main(void) {
     report("memset", sets());
     report("memcpy", copies());
     report("memmove", moves());
@@ -107,5 +107,5 @@ void main(void) {
     scribble();
     report("zero", zeroes());
 
-    *V68_DEBUG_PUTC = 0x04;
+    return 0;
 }

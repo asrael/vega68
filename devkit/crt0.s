@@ -19,31 +19,11 @@
 .global	v68_fault
 
 v68_fault:
-	cmpi.l	#v68_peek_read, 2(%sp)
-	beq	v68_peek_miss
 	move.w	#0x2700, %sr
 	movem.l	%d0-%d7/%a0-%a7, v68_fault_regs
 	move.l	%sp, v68_fault_regs+64
-	move.l	v68_monitor_sp, %sp
-	jsr	v68_fault_dump
-
-0:	bra	0b
-
-.global	v68_peek
-
-v68_peek:
-	movea.l	4(%sp), %a0
-	movea.l	%sp, %a1
-	moveq	#0, %d0
-
-v68_peek_read:
-	move.b	(%a0), %d0
-	rts
-
-v68_peek_miss:
-	movea.l	%a1, %sp
-	moveq	#-1, %d0
-	rts
+	move.l	v68_fault_sp, %sp
+	jmp	v68_fault_dump
 
 .macro	isr name, handler
 .global	\name

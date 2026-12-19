@@ -763,7 +763,7 @@ static void section_enter(u8 sec) {
     *V68_AUDIO_ESEND = esend;
 }
 
-void v68_sound_tick(void) {
+static void sound_tick(void) {
     if (!playing)
         return;
 
@@ -822,6 +822,7 @@ i32 v68_song_start(const V68_Song *song) {
     }
 
     playing = song;
+    v68_sound_hook = sound_tick;
     section_enter(0);
 
     return 0;

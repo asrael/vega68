@@ -14,7 +14,7 @@ static void put(const char *name, u32 v) {
     *V68_DEBUG_PUTC = '\n';
 }
 
-void main(void) {
+int main(void) {
     P(V68_VRAM);
     P(V68_TILES);
     P(V68_TILEMAPS);
@@ -38,7 +38,7 @@ void main(void) {
     P(V68_MOUSE_Y);
     P(V68_MOUSE_BTN);
     P(V68_DEBUG_PUTC);
-    P(V68_RESET_REASON);
+    P(V68_EXIT);
     P(V68_AUDIO_CH(0));
     P(V68_AUDIO_KEYON);
 
@@ -74,5 +74,5 @@ void main(void) {
     P(V68_MOUSE_L);
     P(V68_MOUSE_R);
 
-    *V68_DEBUG_PUTC = 0x04;
+    return 0;
 }

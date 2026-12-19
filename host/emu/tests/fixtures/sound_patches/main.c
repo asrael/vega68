@@ -13,7 +13,7 @@ static void puthex(u8 v) {
     *V68_DEBUG_PUTC = digits[v & 0x0F];
 }
 
-void main(void) {
+int main(void) {
     v68_vblank_enable(0);
 
     for (u8 i = 0; i < 12; i++) {
@@ -26,7 +26,7 @@ void main(void) {
 
         bool on = false;
         for (u8 f = 0; f < 8; f++) {
-            v68_wait_vblank();
+            v68_vsync();
             if (*V68_AUDIO_STATUS & 0x0001)
                 on = true;
         }
@@ -49,10 +49,9 @@ void main(void) {
 
         *V68_AUDIO_KEYON = 0x00;
         for (u8 f = 0; f < 30; f++)
-            v68_wait_vblank();
+            v68_vsync();
     }
 
     v68_puts("ok\n");
-    *V68_DEBUG_PUTC = 0x04;
-    while (true) {}
+    return 0;
 }
