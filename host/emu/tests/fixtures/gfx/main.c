@@ -39,11 +39,11 @@ int main(void) {
         v68_puts("bad\n");
     }
 
-    v68_palette(1, 0x00FF0000);
-    v68_palette(2, 0x0000FF00);
-    v68_palette(3, 0x000000FF);
-    v68_palette(4, 0x00FFFF00);
-    v68_palette(5, 0x00FFFFFF);
+    V68_PALETTE[1] = 0xFF0000;
+    V68_PALETTE[2] = 0x00FF00;
+    V68_PALETTE[3] = 0x0000FF;
+    V68_PALETTE[4] = 0xFFFF00;
+    V68_PALETTE[5] = 0xFFFFFF;
     draw();
 
     if (*v68_pixel(0, 0) != 1 || *v68_pixel(639, 359) != 2 || *v68_pixel(20, 20) != 3 ||

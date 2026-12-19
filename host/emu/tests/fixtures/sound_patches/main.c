@@ -20,9 +20,7 @@ int main(void) {
         const V68_Patch *p = &v68_patches[i];
 
         v68_fm_patch(0, p);
-        V68_AUDIO_CH(0)[0x1C] = (4 << 3) | (1083 >> 8);
-        V68_AUDIO_CH(0)[0x1D] = 1083 & 0xFF;
-        *V68_AUDIO_KEYON = 0xF0;
+        v68_note_on(0, 4 * 12 + 9, 0);
 
         bool on = false;
         for (u8 f = 0; f < 8; f++) {
@@ -47,10 +45,24 @@ int main(void) {
             v68_puts(" on");
         v68_puts("\n");
 
-        *V68_AUDIO_KEYON = 0x00;
+        v68_note_off(0);
         for (u8 f = 0; f < 30; f++)
             v68_vsync();
     }
+
+    v68_note_on(9, 4 * 12, 15);
+    v68_note_on(11, V68_NOISE_SNARE, 13);
+
+    if (V68_AUDIO_CH(9)[0] != 428 >> 8 || V68_AUDIO_CH(9)[1] != (428 & 0xFF) ||
+        V68_AUDIO_CH(9)[2] != 6 || V68_AUDIO_CH(11)[0] != 5 || V68_AUDIO_CH(11)[2] != 5 ||
+        (*V68_AUDIO_STATUS & 0x0A00) != 0x0A00)
+        v68_puts("bad note on\n");
+
+    v68_note_off(9);
+    v68_note_off(11);
+
+    if (*V68_AUDIO_STATUS & 0x0A00)
+        v68_puts("bad note off\n");
 
     v68_puts("ok\n");
     return 0;

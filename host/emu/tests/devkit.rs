@@ -263,6 +263,47 @@ fn gfx_devkit_draws_at_both_resolutions_and_follows_the_pad_and_pointer() {
 }
 
 #[test]
+fn text_draws_the_font_scaled_and_itoa_formats_every_i32() {
+    const RED: u32 = 0x00FF_0000;
+    const GREEN: u32 = 0x0000_FF00;
+
+    let mut sys = assert_cart("text", "0 12345 -2147483648\n");
+
+    sys.run_frame();
+
+    let at = frame(&sys);
+    let row = |x: usize, y: usize, color: u32| {
+        (0..8).fold(0u8, |bits, i| bits << 1 | (at(x + i, y) == color) as u8)
+    };
+
+    for (y, want) in [0x3C, 0x66, 0x66, 0x7E, 0x66, 0x66, 0x66, 0x00]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(row(8, 8 + y, RED), want, "row {y} of A");
+        assert_eq!(row(16, 8 + y, RED), 0, "an unprintable byte drew");
+    }
+
+    assert_eq!(row(8, 16, RED), 0x66, "a newline did not return to x");
+    assert_eq!(row(8, 19, RED), 0x7E, "row 3 of H");
+
+    for (x, y) in [(103, 59), (120, 61), (127, 62), (147, 64)] {
+        assert_eq!(at(x, y), GREEN, "scaled text missed ({x},{y})");
+    }
+
+    for (x, y) in [
+        (102, 59),
+        (121, 59),
+        (103, 58),
+        (103, 62),
+        (126, 62),
+        (148, 62),
+    ] {
+        assert_eq!(at(x, y), 0, "scaled text bled to ({x},{y})");
+    }
+}
+
+#[test]
 fn memory_functions_work_called_by_hand_and_by_the_compiler() {
     assert_cart(
         "mem",
@@ -272,7 +313,7 @@ fn memory_functions_work_called_by_hand_and_by_the_compiler() {
 
 #[test]
 fn math_helpers_divide_64_by_32_and_trace_a_parabolic_sine() {
-    assert_cart("math", "divs ok\nfsin ok\nfcos ok\n");
+    assert_cart("math", "divs ok\nfsin ok\nfcos ok\nrange ok\nrand ok\n");
 }
 
 #[test]

@@ -41,6 +41,28 @@ void v68_hblank_enable(u16 first, u16 every, void (*hook)(u16 line)) {
     *V68_IRQ_ENABLE   |= V68_IRQ_LINE;
 }
 
+char *v68_itoa(i32 n, char *buf) {
+    char digits[10];
+    char *p = buf;
+    u32 v = n < 0 ? -(u32)n : (u32)n;
+    i32 len = 0;
+
+    do {
+        digits[len++] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v);
+
+    if (n < 0)
+        *p++ = '-';
+
+    while (len)
+        *p++ = digits[--len];
+
+    *p = 0;
+
+    return buf;
+}
+
 void v68_vblank(void) {
     void (*hook)(void) = vblank_hook;
 

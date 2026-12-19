@@ -54,10 +54,6 @@ void v68_mode(u8 mode) {
     *V68_SCREEN_MODE = mode;
 }
 
-void v68_palette(i32 i, u32 rgb) {
-    V68_PALETTE[i] = rgb;
-}
-
 volatile u8 *v68_pixel(i32 x, i32 y) {
     i32 s = canvas_shift;
     i32 m = (1 << s) - 1;
@@ -89,6 +85,32 @@ void v68_sprite(i32 i, V68_SpriteDesc desc) {
     s->y = desc.y;
     s->ctrl = (desc.off ? 0 : 0x8000) | desc.flags | desc.tile;
     s->attr = (u16)(desc.pal << 8 | h << 3 | w);
+}
+
+void v68_text(i32 x, i32 y, const char *s, i32 scale, u8 color) {
+    i32 cx = x;
+
+    for (; *s; s++) {
+        u32 glyph = (u32)((u8)*s - ' ');
+
+        if (*s == '\n') {
+            cx = x;
+            y += 8 * scale;
+            continue;
+        }
+
+        if (glyph < V68_FONT_GLYPHS) {
+            for (i32 row = 0; row < 8; row++) {
+                for (i32 col = 0; col < 8; col++) {
+                    if (v68_font[glyph][row] & (0x80 >> col)) {
+                        v68_fill(cx + col * scale, y + row * scale, scale, scale, color);
+                    }
+                }
+            }
+        }
+
+        cx += 8 * scale;
+    }
 }
 
 i32 v68_tile_px(void) {

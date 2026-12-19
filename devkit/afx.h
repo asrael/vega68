@@ -29,6 +29,10 @@
 #define V68_PATCH_PLUCK   10
 #define V68_PATCH_PERC    11
 
+#define V68_NOISE_KICK  0
+#define V68_NOISE_SNARE 1
+#define V68_NOISE_HAT   2
+
 typedef struct {
 	u8 op[4][7];
 	u8 fb_alg, echo;
@@ -60,6 +64,8 @@ extern const u16 v68_psg_period[12];
 extern const V68_Patch v68_patches[12];
 
 void v68_fm_patch(u8 ch, const V68_Patch *p);
+void v68_note_off(u8 ch);
+void v68_note_on(u8 ch, u8 note, u8 level);
 i32  v68_song_start(const V68_Song *song);
 void v68_song_stop(void);
 

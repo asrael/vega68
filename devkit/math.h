@@ -3,6 +3,14 @@
 
 #include "types.h"
 
+static inline i32 v68_abs(i32 v) {
+    return v < 0 ? -v : v;
+}
+
+static inline i32 v68_clamp(i32 v, i32 lo, i32 hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
 static inline i32 v68_divs(i64 n, i32 d) {
     i32 hi = (i32)(n >> 32);
     i32 lo = (i32)n;
@@ -21,6 +29,14 @@ static inline i32 v68_fsin(u32 a) {
 
 static inline i32 v68_fcos(u32 a) {
     return v68_fsin(a + 256);
+}
+
+static inline i32 v68_max(i32 a, i32 b) {
+    return a > b ? a : b;
+}
+
+static inline i32 v68_min(i32 a, i32 b) {
+    return a < b ? a : b;
 }
 
 static inline u32 v68_rand(u32 seed) {

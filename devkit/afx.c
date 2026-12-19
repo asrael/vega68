@@ -187,21 +187,9 @@ static void sound_clear(void) {
 }
 
 static void putdec(u32 v) {
-    char buf[3];
-    i32 n = 0;
+    char buf[12];
 
-    if (v == 0) {
-        *V68_DEBUG_PUTC = '0';
-        return;
-    }
-
-    while (v > 0) {
-        buf[n++] = (char)('0' + v % 10);
-        v /= 10;
-    }
-
-    while (n > 0)
-        *V68_DEBUG_PUTC = buf[--n];
+    v68_puts(v68_itoa((i32)v, buf));
 }
 
 static void diag_bad_token(u8 sec, u8 trk, u8 bar, const char *tok, i32 len) {
@@ -621,14 +609,6 @@ void v68_fm_patch(u8 ch, const V68_Patch *p) {
     reg[0x1E] = p->fb_alg;
 }
 
-static u8 perc_ctrl(u8 note) {
-    switch (note) {
-    case 3:  return 0x05;
-    case 4:  return 0x04;
-    default: return 0x02;
-    }
-}
-
 static void perc_decay(u8 ch) {
     volatile u8 *atten = &V68_AUDIO_CH(ch)[0x02];
     u8 v = *atten;
@@ -637,41 +617,22 @@ static void perc_decay(u8 ch) {
         *atten = (v + 2 > 15) ? 15 : (u8)(v + 2);
 }
 
-static void ch_silence(u8 ch) {
+static u8 level_steps(u8 level) {
+    return level == 0 || level > 15 ? 0 : (u8)(15 - level);
+}
+
+void v68_note_off(u8 ch) {
     if (ch < 8)
         *V68_AUDIO_KEYON = ch;
     else
         V68_AUDIO_CH(ch)[0x02] = 15;
 }
 
-static u8 level_steps(const V68_Track *trk) {
-    return trk->level == 0 ? 0 : (trk->level > 15 ? 0 : (u8)(15 - trk->level));
-}
-
-static void dispatch_event(const V68_Track *trk, u16 idx) {
-    u8 ch = trk->ch;
-    u8 note = pool[idx].note;
-
-    if (note == 0) {
-        ch_silence(ch);
-        return;
-    }
-
-    u8 steps = level_steps(trk);
-    u32 psg_atten = (u32)V68_PSG_LEVEL_BASE + steps;
-    u8 atten = psg_atten > 15 ? 15 : (u8)psg_atten;
-
-    if (ch == 11) {
-        u32 pa = (u32)V68_PERC_LEVEL_BASE + steps;
-
-        V68_AUDIO_CH(11)[0x00] = perc_ctrl(note);
-        V68_AUDIO_CH(11)[0x02] = pa > 15 ? 15 : (u8)pa;
-        return;
-    }
-
-    i32 absolute = note - 2;
-    i32 pc = absolute % 12;
-    i32 oct = absolute / 12;
+void v68_note_on(u8 ch, u8 note, u8 level) {
+    static const u8 noise_ctrl[3] = { 0x02, 0x05, 0x04 };
+    u32 steps = level_steps(level);
+    i32 pc = note % 12;
+    i32 oct = note / 12;
 
     if (ch < 8) {
         u16 fnum = v68_fnum[pc];
@@ -679,14 +640,30 @@ static void dispatch_event(const V68_Track *trk, u16 idx) {
         V68_AUDIO_CH(ch)[0x1C] = (u8)((oct << 3) | (fnum >> 8));
         V68_AUDIO_CH(ch)[0x1D] = (u8)(fnum & 0xFF);
         *V68_AUDIO_KEYON = 0xF0 | ch;
+    } else if (ch == 11) {
+        u32 atten = V68_PERC_LEVEL_BASE + steps;
+
+        V68_AUDIO_CH(11)[0x00] = noise_ctrl[note < 3 ? note : 0];
+        V68_AUDIO_CH(11)[0x02] = atten > 15 ? 15 : (u8)atten;
     } else {
+        u32 atten = V68_PSG_LEVEL_BASE + steps;
         u32 period = v68_psg_period[pc];
+
         period = (oct < 4) ? period << (4 - oct) : period >> (oct - 4);
 
         V68_AUDIO_CH(ch)[0x00] = (u8)(period >> 8);
         V68_AUDIO_CH(ch)[0x01] = (u8)(period & 0xFF);
-        V68_AUDIO_CH(ch)[0x02] = atten;
+        V68_AUDIO_CH(ch)[0x02] = atten > 15 ? 15 : (u8)atten;
     }
+}
+
+static void dispatch_event(const V68_Track *trk, u16 idx) {
+    u8 note = pool[idx].note;
+
+    if (note == 0)
+        v68_note_off(trk->ch);
+    else
+        v68_note_on(trk->ch, (u8)(note - 2), trk->level);
 }
 
 static u16 section_layout_base(u8 sec) {
@@ -720,7 +697,7 @@ static void section_enter(u8 sec) {
             if (section_uses_channel(s, ch))
                 continue;
 
-            ch_silence(ch);
+            v68_note_off(ch);
             esend &= (u16)~(1 << ch);
         }
     }
@@ -737,7 +714,7 @@ static void section_enter(u8 sec) {
         if (trk->ch < 8) {
             v68_fm_patch(trk->ch, patch);
 
-            u8 steps = level_steps(trk);
+            u8 steps = level_steps(trk->level);
 
             if (steps > 0) {
                 volatile u8 *pg = V68_AUDIO_CH(trk->ch);
@@ -789,7 +766,7 @@ static void sound_tick(void) {
             st->frames_left--;
             // release a tick early so the next key-on lands on a decayed tail
             if (st->frames_left == 0 && !dispatched && trk->ch < 8)
-                ch_silence(trk->ch);
+                v68_note_off(trk->ch);
         }
     }
 
@@ -833,7 +810,7 @@ void v68_song_stop(void) {
         const V68_Section *s = &playing->sections[section];
 
         for (u8 t = 0; t < s->track_count; t++)
-            ch_silence(s->tracks[t].ch);
+            v68_note_off(s->tracks[t].ch);
     }
 
     sound_clear();

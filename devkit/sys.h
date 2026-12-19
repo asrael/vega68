@@ -42,6 +42,7 @@ extern void (*v68_sound_hook)(void);
 
 void __attribute__((noreturn)) v68_exit(i32 code);
 void v68_hblank_enable(u16 first, u16 every, void (*hook)(u16 line));
+char *v68_itoa(i32 n, char *buf);
 void v68_vblank_enable(void (*hook)(void));
 void v68_vsync(void);
 
