@@ -2,8 +2,8 @@ mod app;
 mod sdl;
 mod watch;
 
+use vega68::System;
 use vega68::cart;
-use vega68::{BIOS, System};
 
 use app::App;
 use watch::Watch;
@@ -57,7 +57,7 @@ fn main() {
                 error("this binary has a bundled cart; only --headless and --scale apply");
             }
 
-            let system = System::new(BIOS, bundled)
+            let system = System::new(bundled)
                 .unwrap_or_else(|e| error(&format!("bundled cart is invalid: {e}")));
 
             (system, None)
@@ -67,7 +67,7 @@ fn main() {
             let cart_path = cart_path.unwrap_or_else(|| usage());
             let file = std::fs::read(&cart_path)
                 .unwrap_or_else(|e| error(&format!("failed to read {cart_path}: {e}")));
-            let system = System::new(BIOS, &file)
+            let system = System::new(&file)
                 .unwrap_or_else(|e| error(&format!("{cart_path} is not a valid cart: {e}")));
 
             (system, watch.then(|| Watch::new(cart_path, file)))

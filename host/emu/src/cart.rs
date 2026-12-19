@@ -1,8 +1,9 @@
-use crate::bus::{CART_BASE, CART_SIZE};
+use crate::bus::CART_SIZE;
 
 pub const BUNDLE_MAGIC: [u8; 8] = *b"V68BNDL\0";
-pub const HEADER_LEN: usize = 16;
+pub const HEADER_LEN: usize = VECTORS_LEN + 8;
 pub const MAGIC: [u8; 4] = *b"V68\0";
+pub const VECTORS_LEN: usize = 0x400;
 pub const VERSION: u32 = 0;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -57,7 +58,7 @@ pub fn parse(file: &[u8]) -> Result<u32, CartError> {
         return Err(CartError::Truncated);
     }
 
-    if file[0..4] != MAGIC {
+    if file[VECTORS_LEN..VECTORS_LEN + 4] != MAGIC {
         return Err(CartError::BadMagic);
     }
 
@@ -66,23 +67,19 @@ pub fn parse(file: &[u8]) -> Result<u32, CartError> {
     }
 
     let be32 = |o: usize| u32::from_be_bytes(file[o..o + 4].try_into().unwrap());
-    let version = be32(4);
+    let version = be32(VECTORS_LEN + 4);
 
     if version != VERSION {
         return Err(CartError::BadVersion(version));
     }
 
-    let entry = be32(8);
+    let entry = be32(4);
 
     if entry == 0 {
         return Err(CartError::Empty);
     }
 
-    let offset = entry
-        .checked_sub(CART_BASE)
-        .map_or(usize::MAX, |o| o as usize);
-
-    if !(HEADER_LEN..file.len()).contains(&offset) {
+    if !(HEADER_LEN..file.len()).contains(&(entry as usize)) {
         return Err(CartError::BadEntry(entry));
     }
 
@@ -94,27 +91,15 @@ pub fn parse(file: &[u8]) -> Result<u32, CartError> {
 }
 
 #[cfg(test)]
-pub(crate) fn test_bios() -> Vec<u8> {
-    use crate::bus::STACK_TOP;
-
-    let mut b = Vec::new();
-
-    b.extend_from_slice(&STACK_TOP.to_be_bytes()); // vector 0: initial SP
-    b.extend_from_slice(&8u32.to_be_bytes()); // vector 1: reset PC
-    b.extend_from_slice(&[0x23, 0xfc, 0x00, 0x00, 0x00, 0x7f, 0xff, 0x00, 0x00, 0x10]); // move.l #0x7F, BRIGHTNESS
-    b.extend_from_slice(&[0x4e, 0xf9]); // jmp cart entry
-    b.extend_from_slice(&(CART_BASE + HEADER_LEN as u32).to_be_bytes());
-
-    b
-}
-
-#[cfg(test)]
 pub(crate) fn test_cart(code: &[u8]) -> Vec<u8> {
+    use crate::bus::{RAM_BASE, RAM_SIZE};
+
     [
-        &MAGIC[..],
+        &(RAM_BASE + RAM_SIZE).to_be_bytes()[..],
+        &(HEADER_LEN as u32).to_be_bytes(),
+        &[0; VECTORS_LEN - 8],
+        &MAGIC,
         &VERSION.to_be_bytes(),
-        &(CART_BASE + HEADER_LEN as u32).to_be_bytes(),
-        &[0; 4],
         code,
     ]
     .concat()
@@ -150,7 +135,7 @@ mod tests {
 
     #[test]
     fn parse_returns_the_entry_or_says_what_is_wrong() {
-        const ENTRY: u32 = CART_BASE + HEADER_LEN as u32;
+        const ENTRY: u32 = HEADER_LEN as u32;
 
         let good = test_cart(&[0x60, 0xfe]);
         let with = |at: usize, bytes: &[u8]| {
@@ -160,7 +145,7 @@ mod tests {
 
             f
         };
-        let entry = |e: u32| with(8, &e.to_be_bytes());
+        let entry = |e: u32| with(4, &e.to_be_bytes());
         let mut huge = good.clone();
 
         huge.resize(CART_SIZE as usize + 1, 0);
@@ -174,26 +159,22 @@ mod tests {
                 CartError::Truncated,
                 "truncated",
             ),
-            (with(0, b"X"), CartError::BadMagic, "bad magic"),
+            (with(VECTORS_LEN, b"X"), CartError::BadMagic, "bad magic"),
             (huge, CartError::TooLarge(0x0100_0001), "16777217 bytes"),
-            (with(7, &[1]), CartError::BadVersion(1), "version 1"),
+            (
+                with(VECTORS_LEN + 7, &[1]),
+                CartError::BadVersion(1),
+                "version 1",
+            ),
             (entry(0), CartError::Empty, "entry is 0"),
             (
                 entry(ENTRY + 1),
                 CartError::OddEntry(ENTRY + 1),
-                "0x01000011 is odd",
+                "0x00000409 is odd",
             ),
         ];
 
-        for e in [
-            1,
-            CART_BASE - 1,
-            CART_BASE,
-            ENTRY - 4,
-            ENTRY + 2,
-            CART_BASE + CART_SIZE,
-            u32::MAX,
-        ] {
+        for e in [1, 8, ENTRY - 4, ENTRY + 2, CART_SIZE, u32::MAX] {
             bad.push((entry(e), CartError::BadEntry(e), "is outside the cart"));
         }
 

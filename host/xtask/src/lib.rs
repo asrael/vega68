@@ -3,94 +3,10 @@ use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 pub const BUNDLE_MAGIC: [u8; 8] = *b"V68BNDL\0";
 pub const CART_MAX: usize = 0x0100_0000;
-
-const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-
-pub fn bios_checksum() -> Result<String, String> {
-    let root = repo_root()?;
-    let mut hash = FNV_OFFSET;
-
-    for path in bios_inputs(&root)? {
-        let rel = path.strip_prefix(&root).unwrap_or(&path).to_path_buf();
-        let name = rel.to_string_lossy().replace('\\', "/");
-        let mut body = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-
-        body.retain(|&b| b != b'\r'); // CRLF checkouts hash like LF ones
-
-        for part in [name.as_bytes(), &[0], &body, &[0]] {
-            hash = fnv(hash, part);
-        }
-    }
-
-    Ok(format!("{hash:016x}"))
-}
-
-pub fn build_bios() -> Result<PathBuf, String> {
-    static BIOS: OnceLock<Result<PathBuf, String>> = OnceLock::new();
-
-    BIOS.get_or_init(|| {
-        let root = repo_root()?;
-        let bios = root.join("bios");
-        let out_dir = root.join("target/bios");
-        let elf = out_dir.join("vega68.elf");
-        let bin = out_dir.join("vega68.bin");
-        let stamp = out_dir.join("bios.inputs");
-        let elf_tmp = tmp_path(&elf);
-        let bin_tmp = tmp_path(&bin);
-
-        let mut args = cflags("-Os");
-
-        args.extend(["bios", "devkit"].map(|d| inc(&root, d)));
-
-        args.push(format!("-Wl,-L,{}", s(&root.join("devkit"))));
-        args.push(format!("-Wl,-T,{}", s(&bios.join("bios.ld"))));
-        args.push("-Wl,-z,noexecstack".to_owned());
-        args.extend(
-            ["crt0.s", "main.c", "monitor.c"]
-                .iter()
-                .map(|f| s(&bios.join(f))),
-        );
-
-        let inputs = bios_inputs(&root)?;
-        let want = args.join("\n");
-
-        args.extend(["-o".to_owned(), s(&elf_tmp)]);
-
-        if !stale(&bin, &stamp, &want, &inputs) {
-            return Ok(bin);
-        }
-
-        status("Compiling", "bios");
-        std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
-        run("m68k-elf-gcc", &args, None)?;
-        run(
-            "m68k-elf-objcopy",
-            &["-O", "binary", &s(&elf_tmp), &s(&bin_tmp)],
-            None,
-        )?;
-
-        let image = std::fs::read(&bin_tmp).map_err(|e| e.to_string())?;
-
-        if image
-            .get(0x80..0x400)
-            .is_none_or(|pad| pad.iter().any(|&b| b != 0))
-        {
-            return Err("vega68.bin: code overlaps the vector table pad".into());
-        }
-
-        publish(&elf_tmp, &elf)?;
-        publish(&bin_tmp, &bin)?;
-        write_atomic(&stamp, want.as_bytes())?;
-
-        Ok(bin)
-    })
-    .clone()
-}
 
 pub fn build_cart(cart_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     static LOCK: Mutex<()> = Mutex::new(());
@@ -101,22 +17,32 @@ pub fn build_cart(cart_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     let carts = root.join("carts");
     let name = cart_name(cart_dir)?;
     let sources = cart_sources(cart_dir)?;
-    let devkit_sources = find_files(&root.join("devkit"), &["c"])?;
+    let devkit_sources = find_files(&root.join("devkit"), &["c", "s"])?;
     let elf = out_dir.join(format!("{name}.elf"));
     let v68 = out_dir.join(format!("{name}.v68"));
     let stamp = out_dir.join(format!("{name}.inputs"));
     let v68_tmp = tmp_path(&v68);
 
-    let mut args = cflags("-O2");
+    let mut args = [
+        "-m68040",
+        "-O2",
+        "-ffreestanding",
+        "-nostdlib",
+        "-std=c99",
+        "-Wall",
+        "-fno-auto-inc-dec",
+        "-msoft-float",
+    ]
+    .map(String::from)
+    .to_vec();
 
-    args.push(inc(&root, "devkit"));
     args.extend([
+        format!("-I{}", s(&root.join("devkit"))),
         "-flto".to_owned(),
         "-fno-strict-aliasing".to_owned(),
         "-ffunction-sections".to_owned(),
         "-fdata-sections".to_owned(),
         "-Wl,--gc-sections".to_owned(),
-        format!("-Wl,-L,{}", s(&root.join("devkit"))),
         format!("-Wl,-T,{}", s(&carts.join("cart.ld"))),
         "-Wl,-z,noexecstack".to_owned(),
     ]);
@@ -125,7 +51,7 @@ pub fn build_cart(cart_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
 
     let mut inputs = find_files(cart_dir, &["c", "h", "ld"])?;
 
-    inputs.extend(find_files(&root.join("devkit"), &["h", "ld"])?);
+    inputs.extend(find_files(&root.join("devkit"), &["h"])?);
     inputs.extend(devkit_sources.clone());
     inputs.push(carts.join("cart.ld"));
 
@@ -139,11 +65,10 @@ pub fn build_cart(cart_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
 
     prepare_out(out_dir, &v68)?;
     status("Compiling", &name);
-    run("m68k-elf-gcc", &args, None)?;
+    run("m68k-elf-gcc", &args)?;
     run(
         "m68k-elf-objcopy",
         &["-O", "binary", &s(&elf), &s(&v68_tmp)],
-        None,
     )?;
 
     let image = std::fs::metadata(&v68_tmp).map_err(|e| format!("{}: {e}", v68_tmp.display()))?;
@@ -197,21 +122,6 @@ pub fn bundle(cart_dir: &Path, release: bool) -> Result<PathBuf, String> {
     Ok(out)
 }
 
-pub fn burn_rom() -> Result<PathBuf, String> {
-    let bin = build_bios()?;
-    let root = repo_root()?;
-    let rom = root.join("bios/vega68.rom");
-    let image = std::fs::read(&bin).map_err(|e| format!("{}: {e}", bin.display()))?;
-
-    write_atomic(&rom, &image)?;
-    write_atomic(
-        &root.join("bios/vega68.rom.sum"),
-        format!("{}\n", bios_checksum()?).as_bytes(),
-    )?;
-
-    Ok(rom)
-}
-
 pub fn cart_sources(cart_dir: &Path) -> Result<Vec<PathBuf>, String> {
     let sources = find_files(cart_dir, &["c"])?;
     let has_main = sources
@@ -254,29 +164,6 @@ pub fn status(verb: &str, msg: &str) {
     }
 }
 
-fn bios_inputs(root: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut inputs = find_files(&root.join("bios"), &["c", "h", "ld", "s"])?;
-
-    inputs.extend(find_files(&root.join("devkit"), &["h", "ld"])?);
-
-    Ok(inputs)
-}
-
-fn cflags(opt: &str) -> Vec<String> {
-    [
-        "-m68040",
-        opt,
-        "-ffreestanding",
-        "-nostdlib",
-        "-std=c99",
-        "-Wall",
-        "-fno-auto-inc-dec",
-        "-msoft-float",
-    ]
-    .map(String::from)
-    .into()
-}
-
 fn cart_name(cart_dir: &Path) -> Result<String, String> {
     cart_dir
         .file_name()
@@ -313,18 +200,6 @@ fn find_files(dir: &Path, exts: &[&str]) -> Result<Vec<PathBuf>, String> {
     Ok(files)
 }
 
-fn fnv(mut hash: u64, bytes: &[u8]) -> u64 {
-    for &b in bytes {
-        hash = (hash ^ u64::from(b)).wrapping_mul(FNV_PRIME);
-    }
-
-    hash
-}
-
-fn inc(root: &Path, dir: &str) -> String {
-    format!("-I{}", s(&root.join(dir)))
-}
-
 fn prepare_out(out_dir: &Path, v68: &Path) -> Result<(), String> {
     std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
 
@@ -341,15 +216,9 @@ fn publish(tmp: &Path, dst: &Path) -> Result<(), String> {
     std::fs::rename(tmp, dst).map_err(|e| format!("{}: {e}", dst.display()))
 }
 
-fn run<S: AsRef<OsStr>>(name: &str, args: &[S], cwd: Option<&Path>) -> Result<(), String> {
-    let mut cmd = Command::new(name);
-    cmd.args(args);
-
-    if let Some(dir) = cwd {
-        cmd.current_dir(dir);
-    }
-
-    let out = cmd
+fn run<S: AsRef<OsStr>>(name: &str, args: &[S]) -> Result<(), String> {
+    let out = Command::new(name)
+        .args(args)
         .output()
         .map_err(|e| format!("failed to spawn {name}: {e}"))?;
 

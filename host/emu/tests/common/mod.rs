@@ -15,12 +15,8 @@ pub fn assert_cart(fixture: &str, expected: &str) -> System {
     sys
 }
 
-pub fn bios() -> Vec<u8> {
-    std::fs::read(xtask::build_bios().unwrap()).unwrap()
-}
-
 pub fn boot(fixture: &str) -> System {
-    System::new(&bios(), &cart(fixture)).unwrap()
+    System::new(&cart(fixture)).unwrap()
 }
 
 pub fn cart(fixture: &str) -> Vec<u8> {

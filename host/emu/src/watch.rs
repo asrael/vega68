@@ -57,16 +57,16 @@ mod tests {
     use std::fs::File;
     use std::time::Duration;
 
-    use vega68::bus::CART_BASE;
-    use vega68::cart::{HEADER_LEN, MAGIC, VERSION};
+    use vega68::cart::{HEADER_LEN, MAGIC, VECTORS_LEN, VERSION};
     use vega68::system::RESET_RELOAD;
 
     fn cart(code: &[u8]) -> Vec<u8> {
         [
-            &MAGIC[..],
+            &[0; 4][..],
+            &(HEADER_LEN as u32).to_be_bytes(),
+            &[0; VECTORS_LEN - 8],
+            &MAGIC,
             &VERSION.to_be_bytes(),
-            &(CART_BASE + HEADER_LEN as u32).to_be_bytes(),
-            &[0; 4],
             code,
         ]
         .concat()
@@ -90,7 +90,7 @@ mod tests {
 
         save(&old);
 
-        let mut sys = System::new(vega68::BIOS, &old).unwrap();
+        let mut sys = System::new(&old).unwrap();
         let mut watch = Watch::new(path.to_string_lossy().into_owned(), old.clone());
 
         for (what, bytes, reloads) in [

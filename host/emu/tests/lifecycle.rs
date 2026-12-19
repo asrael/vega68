@@ -1,11 +1,11 @@
 mod common;
 
-use common::{assert_cart, bios, boot, cart, run_until, wait_for_done};
+use common::{assert_cart, boot, cart, run_until, wait_for_done};
 use vega68::System;
 use vega68::bus::{
-    BIOS_PARTITION, CART_BASE, PAD_A, PAD_DOWN, PAD_L, PAD_LEFT, PAD_RIGHT, PAD_START, PAD_UP,
-    RAM_BASE, STACK_TOP, VRAM_BASE,
+    PAD_A, PAD_DOWN, PAD_L, PAD_LEFT, PAD_RIGHT, PAD_START, PAD_UP, RAM_BASE, RAM_SIZE, VRAM_BASE,
 };
+use vega68::cart::HEADER_LEN;
 
 fn settle(sys: &mut System) {
     for _ in 0..4 {
@@ -19,18 +19,7 @@ fn reset_restarts_the_cart_window_and_restores_the_machine() {
 
     assert_eq!(
         sys.bus.reset_reason, 1,
-        "the warm-boot flag did not survive the crt0 re-entry"
-    );
-
-    assert_eq!(
-        sys.bus.read_u32(RAM_BASE),
-        0,
-        "reset left the cart's vblank hook installed"
-    );
-    assert_eq!(
-        sys.bus.read_u32(RAM_BASE + 4),
-        0,
-        "reset left the cart's line hook installed"
+        "the warm-boot flag did not survive the restart"
     );
     assert_eq!(
         sys.bus.irq_enable, 0,
@@ -47,7 +36,7 @@ fn every_boot_starts_the_cart_from_its_initial_data() {
 #[test]
 fn reload_preserves_cart_noinit_and_reports_the_reload_reason() {
     let file = cart("reload");
-    let mut sys = System::new(&bios(), &file).unwrap();
+    let mut sys = System::new(&file).unwrap();
 
     wait_for_done(&mut sys, 0, "cold\n");
 
@@ -62,25 +51,29 @@ fn reload_preserves_cart_noinit_and_reports_the_reload_reason() {
 }
 
 #[test]
-fn every_baked_vector_slot_is_filled() {
-    let bios = bios();
-    let vector = |n: usize| u32::from_be_bytes(bios[n * 4..n * 4 + 4].try_into().unwrap());
+fn every_vector_slot_of_a_cart_is_filled() {
+    let image = cart("terminal");
+    let vector = |n: usize| u32::from_be_bytes(image[n * 4..n * 4 + 4].try_into().unwrap());
     let (fault, stub, line, vblank) = (vector(2), vector(25), vector(28), vector(30));
 
-    assert_eq!(vector(0), STACK_TOP, "the stack does not start at the top");
+    assert_eq!(
+        vector(0),
+        RAM_BASE + RAM_SIZE,
+        "the stack does not start at the top of ram"
+    );
 
-    for n in 1..32 {
-        let v = vector(n);
+    for n in 1..256 {
+        let v = vector(n) as usize;
 
         assert!(
-            v >= 0x400 && (v as usize) < bios.len() && v % 2 == 0,
-            "vector {n} ({v:#x}) does not point at rom code"
+            (HEADER_LEN..image.len()).contains(&v) && v % 2 == 0,
+            "vector {n} ({v:#x}) does not point at cart code"
         );
     }
 
     assert!(
-        (2..25).all(|n| vector(n) == fault),
-        "vectors 2..=24 do not share one fault handler"
+        (2..25).chain(32..256).all(|n| vector(n) == fault),
+        "the exception and trap vectors do not share one fault handler"
     );
     assert!(
         [25, 26, 27, 29, 31].iter().all(|&n| vector(n) == stub),
@@ -99,7 +92,7 @@ fn every_baked_vector_slot_is_filled() {
 #[test]
 fn a_wild_write_lands_in_the_fault_monitor() {
     let image = cart("wild");
-    let mut sys = System::new(&bios(), &image).unwrap();
+    let mut sys = System::new(&image).unwrap();
 
     run_until(&mut sys, 0, "fault");
 
@@ -122,7 +115,7 @@ fn a_wild_write_lands_in_the_fault_monitor() {
     );
     assert_eq!(field("fv=") & 0xFFF, 0x008, "not a bus error:\n{out}");
     assert!(
-        (CART_BASE..CART_BASE + image.len() as u32).contains(&field("pc=")),
+        (HEADER_LEN..image.len()).contains(&(field("pc=") as usize)),
         "the dump does not point into the cart:\n{out}"
     );
     assert!(!sys.cpu.halted, "the monitor is not running");
@@ -156,12 +149,8 @@ fn the_monitor_browses_memory_and_resets_on_start() {
         "up did not scroll back"
     );
     assert!(
-        press(&mut sys, PAD_L).starts_with(&row(RAM_BASE + BIOS_PARTITION)),
-        "L did not jump to cart ram"
-    );
-    assert!(
         press(&mut sys, PAD_L).starts_with(&row(VRAM_BASE)),
-        "L twice did not reach the vram preset"
+        "L did not jump to the vram preset"
     );
     assert_eq!(
         press(&mut sys, PAD_LEFT),

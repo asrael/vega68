@@ -23,7 +23,6 @@ void main(void) {
     P(V68_SCROLL_HI_LINES);
     P(V68_PALETTE);
     P(V68_TILES_HI);
-    P(V68_SYS);
     P(__data_start);
 
     P(V68_VDP_STATUS);

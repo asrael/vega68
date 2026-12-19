@@ -23,4 +23,14 @@ static inline i32 v68_fcos(u32 a) {
     return v68_fsin(a + 256);
 }
 
+static inline u32 v68_rand(u32 seed) {
+    u32 state = seed;
+
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+
+    return state;
+}
+
 #endif

@@ -14,7 +14,7 @@ void main(void) {
 
     if (n < 2) {
         v68_vblank_enable(on_vblank);
-        V68_SYS->hblank = on_line;
+        v68_hblank_enable(0, 0, on_line);
         v68_mode(V68_MODE_HI);
 
         v68_reset();

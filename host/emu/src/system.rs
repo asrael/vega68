@@ -15,10 +15,10 @@ pub struct System {
 }
 
 impl System {
-    pub fn new(bios: &[u8], cart: &[u8]) -> Result<System, CartError> {
+    pub fn new(cart: &[u8]) -> Result<System, CartError> {
         cart::parse(cart)?;
 
-        let mut bus = Bus::new(bios.to_vec());
+        let mut bus = Bus::default();
         let mut cpu = Cpu::default();
 
         bus.mem[CART_BASE as usize..CART_BASE as usize + cart.len()].copy_from_slice(cart);
@@ -137,30 +137,26 @@ fn line_irq_fires(compare: u16, interval: u16, line: u32, visible: u32) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bus::{DEBUG_PUTC, IRQ_ACK, IRQ_ENABLE, RAM_BASE, RAM_SIZE, STACK_TOP};
-    use crate::cart::{HEADER_LEN, test_bios, test_cart};
+    use crate::bus::{DEBUG_PUTC, IRQ_ACK, IRQ_ENABLE, RAM_BASE, RAM_SIZE};
+    use crate::cart::{HEADER_LEN, test_cart};
 
-    const BOOT: usize = 0x100;
-    const CART_RAM: u32 = STACK_TOP;
-    const ENTRY: u32 = CART_BASE + HEADER_LEN as u32;
-    const HANDLER: usize = 0x110;
-    const VOID: u32 = 0x0080_0000;
+    const ENTRY: u32 = HEADER_LEN as u32;
+    const HANDLER: u32 = ENTRY + 0x80;
+    const SCRATCH: u32 = RAM_BASE + 0x0002_0000;
+    const VOID: u32 = 0x0180_0000;
 
     fn abs(opcode: &[u8], address: u32) -> Vec<u8> {
         [opcode, &address.to_be_bytes()].concat()
     }
 
-    fn bios_with_handler(vector: usize, handler: &[u8]) -> Vec<u8> {
-        let mut bios = vec![0u8; 0x200];
+    fn cart_with_handler(vector: usize, handler: &[u8], code: &[u8]) -> Vec<u8> {
+        let mut cart = test_cart(code);
 
-        bios[0..4].copy_from_slice(&STACK_TOP.to_be_bytes());
-        bios[4..8].copy_from_slice(&(BOOT as u32).to_be_bytes());
-        bios[vector * 4..vector * 4 + 4].copy_from_slice(&(HANDLER as u32).to_be_bytes());
-        bios[BOOT..BOOT + 2].copy_from_slice(&[0x4e, 0xf9]); // jmp cart entry
-        bios[BOOT + 2..BOOT + 6].copy_from_slice(&ENTRY.to_be_bytes());
-        bios[HANDLER..HANDLER + handler.len()].copy_from_slice(handler);
+        cart.resize(HANDLER as usize, 0);
+        cart.extend_from_slice(handler);
+        cart[vector * 4..vector * 4 + 4].copy_from_slice(&HANDLER.to_be_bytes());
 
-        bios
+        cart
     }
 
     fn shout() -> Vec<u8> {
@@ -179,9 +175,8 @@ mod tests {
             ([0xa0, 0x00], 10),     // A-line
             ([0xf2, 0x00], 11),     // F-line: fmove on a core with no FPU
         ] {
-            let bios = bios_with_handler(vector, &shout());
-            let cart = test_cart(&[opcode[0], opcode[1], 0x60, 0xfe]);
-            let mut m = System::new(&bios, &cart).unwrap();
+            let cart = cart_with_handler(vector, &shout(), &[opcode[0], opcode[1], 0x60, 0xfe]);
+            let mut m = System::new(&cart).unwrap();
 
             m.run_frame();
 
@@ -194,13 +189,13 @@ mod tests {
 
     #[test]
     fn a_bad_access_takes_the_bus_error_vector_at_the_faulting_instruction() {
-        let handler = [abs(&[0x23, 0xef, 0x00, 0x02], CART_RAM), shout()].concat();
+        let handler = [abs(&[0x23, 0xef, 0x00, 0x02], SCRATCH), shout()].concat();
 
         for (what, opcode, target, pc) in [
             ("write to nothing", [0x33, 0xc0], VOID, ENTRY),
             ("read of nothing", [0x30, 0x39], VOID, ENTRY),
-            ("write to a bios vector", [0x23, 0xc0], 0x78, ENTRY),
-            ("write to cart rom", [0x33, 0xc0], CART_BASE, ENTRY),
+            ("write to a vector", [0x23, 0xc0], 0x78, ENTRY),
+            ("write to cart code", [0x33, 0xc0], ENTRY, ENTRY),
             (
                 "write past the end of ram",
                 [0x33, 0xc0],
@@ -210,21 +205,21 @@ mod tests {
             ("jump into nothing", [0x4e, 0xf9], VOID, VOID),
         ] {
             let code = [abs(&opcode, target), vec![0x60, 0xfe]].concat();
-            let mut m = System::new(&bios_with_handler(2, &handler), &test_cart(&code)).unwrap();
-            let before = m.bus.mem[..0x200].to_vec();
+            let cart = cart_with_handler(2, &handler, &code);
+            let mut m = System::new(&cart).unwrap();
 
             m.run_frame();
 
             assert_eq!(m.bus.debug_out, b"!", "{what} did not raise a bus error");
             assert_eq!(
-                m.bus.read_u32(CART_RAM),
+                m.bus.read_u32(SCRATCH),
                 pc,
                 "{what}: the frame does not point at the faulting instruction"
             );
             assert_eq!(
-                m.bus.mem[..0x200],
-                before[..],
-                "{what} changed the bios rom"
+                m.bus.mem[..cart.len()],
+                cart[..],
+                "{what} changed the cart rom"
             );
             assert!(!m.cpu.halted, "{what} halted the cpu");
         }
@@ -239,7 +234,7 @@ mod tests {
         ]
         .concat();
         let handler = [abs(&[0x33, 0xfc, 0x00, 0x21], DEBUG_PUTC), vec![0x60, 0xf6]].concat();
-        let mut m = System::new(&bios_with_handler(2, &handler), &test_cart(&code)).unwrap();
+        let mut m = System::new(&cart_with_handler(2, &handler, &code)).unwrap();
 
         m.run_frame();
 
@@ -271,7 +266,7 @@ mod tests {
         ]
         .concat();
         let handler = [abs(&[0x33, 0xfc, 0x00, 0x01], IRQ_ACK), vec![0x4e, 0x73]].concat();
-        let mut m = System::new(&bios_with_handler(30, &handler), &test_cart(&code)).unwrap();
+        let mut m = System::new(&cart_with_handler(30, &handler, &code)).unwrap();
 
         for _ in 0..3 {
             m.run_frame();
@@ -292,7 +287,7 @@ mod tests {
     #[test]
     fn only_lines_the_cpu_ran_start_to_finish_count_as_full() {
         let budget = (vdp::LO.lines as i32 * LINE_CYCLES) as u64;
-        let mut busy = System::new(&test_bios(), &test_cart(&[0x52, 0x80, 0x60, 0xfc])).unwrap();
+        let mut busy = System::new(&test_cart(&[0x52, 0x80, 0x60, 0xfc])).unwrap();
 
         busy.run_frame();
 
@@ -307,7 +302,7 @@ mod tests {
             ("bra.s .", vec![0x60, 0xfe]),
             ("jmp to itself", abs(&[0x4e, 0xf9], ENTRY)),
         ] {
-            let mut idle = System::new(&test_bios(), &test_cart(&code)).unwrap();
+            let mut idle = System::new(&test_cart(&code)).unwrap();
 
             idle.run_frame();
 
@@ -349,7 +344,7 @@ mod tests {
     #[test]
     fn vblank_sets_pending_only_when_enabled() {
         for (irq_enable, want_pending) in [(1u16, true), (0u16, false)] {
-            let mut m = System::new(&test_bios(), &test_cart(&[0x60, 0xfe])).unwrap();
+            let mut m = System::new(&test_cart(&[0x60, 0xfe])).unwrap();
             m.bus.irq_enable = irq_enable;
 
             m.run_frame();
@@ -364,10 +359,10 @@ mod tests {
 
     #[test]
     fn reload_swaps_the_cart_resets_the_devices_and_keeps_ram() {
-        let mut m = System::new(&test_bios(), &test_cart(&[0x60, 0xfe])).unwrap();
+        let mut m = System::new(&test_cart(&[0x60, 0xfe])).unwrap();
         let new_cart = test_cart(&[0x4e, 0x71, 0x60, 0xfe]);
 
-        m.bus.mem[CART_RAM as usize] = 0xAB;
+        m.bus.mem[SCRATCH as usize] = 0xAB;
         m.bus.irq_enable = 0b11;
         m.bus.irq_pending = 0b11;
         m.bus.line_compare = 123;
@@ -388,7 +383,7 @@ mod tests {
             &new_cart[..],
             "cart window was not replaced with the new image"
         );
-        assert_eq!(m.bus.mem[CART_RAM as usize], 0xAB, "reload touched RAM");
+        assert_eq!(m.bus.mem[SCRATCH as usize], 0xAB, "reload touched RAM");
         assert_eq!(m.bus.irq_enable, 0, "irq_enable not reset");
         assert_eq!(m.bus.irq_pending, 0, "irq_pending not reset");
         assert_eq!(m.bus.line_compare, 0, "line_compare not reset");
@@ -409,15 +404,15 @@ mod tests {
         let code = [
             0x30, 0x39, 0xFF, 0x00, 0x00, 0x00, // loop: move.w VDP_STATUS, d0
             0x6A, 0xF8,                         //       bpl.s  loop
-            0x33, 0xC0, 0x02, 0x02, 0x00, 0x00, //       move.w d0, CART_RAM
+            0x33, 0xC0, 0x02, 0x02, 0x00, 0x00, //       move.w d0, SCRATCH
             0x60, 0xFE,                         //       bra.s  .
         ];
-        let mut m = System::new(&test_bios(), &test_cart(&code)).unwrap();
+        let mut m = System::new(&test_cart(&code)).unwrap();
         m.bus.write_u16(crate::bus::SCREEN_MODE, 1);
 
         m.run_frame();
 
-        let ram = crate::bus::RAM_BASE as usize + crate::bus::BIOS_PARTITION as usize;
+        let ram = SCRATCH as usize;
         assert_eq!(
             &m.bus.mem[ram..ram + 2],
             &(0x8000u16 | 360).to_be_bytes(),
@@ -436,16 +431,16 @@ mod tests {
             0x02, 0x40, 0x00, 0x01,             //       andi.w #1, d0
             0x67, 0xF4,                         //       beq.s  loop
             0x30, 0x39, 0xFF, 0x00, 0x00, 0x00, //       move.w VDP_STATUS, d0
-            0x33, 0xC0, 0x02, 0x02, 0x00, 0x00, //       move.w d0, CART_RAM
+            0x33, 0xC0, 0x02, 0x02, 0x00, 0x00, //       move.w d0, SCRATCH
             0x60, 0xFE,                         //       bra.s  .
         ];
-        let mut m = System::new(&test_bios(), &test_cart(&code)).unwrap();
+        let mut m = System::new(&test_cart(&code)).unwrap();
         m.bus.write_u16(crate::bus::SCREEN_MODE, 1);
         m.bus.write_u16(crate::bus::IRQ_ENABLE, 1);
 
         m.run_frame();
 
-        let ram = crate::bus::RAM_BASE as usize + crate::bus::BIOS_PARTITION as usize;
+        let ram = SCRATCH as usize;
         assert_eq!(
             &m.bus.mem[ram..ram + 2],
             &(0x8000u16 | 360).to_be_bytes(),
@@ -464,14 +459,14 @@ mod tests {
             0xFF, 0x00, 0x00, 0x18,
             0x30, 0x39, 0xFF, 0x00, 0x00, 0x00, // loop: move.w VDP_STATUS, d0
             0x6A, 0xF8,                         //       bpl.s  loop
-            0x33, 0xC0, 0x02, 0x02, 0x00, 0x00, //       move.w d0, CART_RAM
+            0x33, 0xC0, 0x02, 0x02, 0x00, 0x00, //       move.w d0, SCRATCH
             0x60, 0xFE,                         //       bra.s  .
         ];
-        let mut m = System::new(&test_bios(), &test_cart(&code)).unwrap();
+        let mut m = System::new(&test_cart(&code)).unwrap();
 
         m.run_frame();
 
-        let ram = crate::bus::RAM_BASE as usize + crate::bus::BIOS_PARTITION as usize;
+        let ram = SCRATCH as usize;
         assert_eq!(
             &m.bus.mem[ram..ram + 2],
             &(0x8000u16 | 180).to_be_bytes(),
@@ -511,7 +506,7 @@ mod tests {
             0x60, 0xFE,                                     // bra.s  .
         ];
 
-        let mut m = System::new(&test_bios(), &test_cart(&code)).unwrap();
+        let mut m = System::new(&test_cart(&code)).unwrap();
         m.run_frame();
 
         assert!(
@@ -529,7 +524,7 @@ mod tests {
             0x33, 0xC0, 0xFF, 0x00, 0x00, 0x10, //       move.w d0, BRIGHTNESS
             0x60, 0xEE,                         //       bra.s  loop
         ];
-        let mut m = System::new(&test_bios(), &test_cart(&code)).unwrap();
+        let mut m = System::new(&test_cart(&code)).unwrap();
         let pal = crate::bus::PALETTE_BASE as usize;
 
         m.bus.mem[pal..pal + 4].copy_from_slice(&0x00FF_FFFFu32.to_be_bytes());
@@ -551,8 +546,8 @@ mod tests {
 
     #[test]
     fn reload_rejects_a_malformed_image_and_leaves_the_machine_untouched() {
-        let mut m = System::new(&test_bios(), &test_cart(&[0x60, 0xfe])).unwrap();
-        let noinit_addr = crate::bus::RAM_BASE as usize + crate::bus::BIOS_PARTITION as usize;
+        let mut m = System::new(&test_cart(&[0x60, 0xfe])).unwrap();
+        let noinit_addr = SCRATCH as usize;
 
         m.bus.reset_reason = 1;
         m.bus.mem[noinit_addr] = 0xCD;
@@ -560,13 +555,13 @@ mod tests {
             m.bus.mem[CART_BASE as usize..CART_BASE as usize + HEADER_LEN + 2].to_vec();
 
         let mut bad = test_cart(&[0x60, 0xfe]);
-        bad[0] = b'X';
+        bad[crate::cart::VECTORS_LEN] = b'X';
 
         let err = m.reload(&bad).unwrap_err();
 
         assert_eq!(err, CartError::BadMagic);
         assert_eq!(
-            System::new(&test_bios(), &bad).err(),
+            System::new(&bad).err(),
             Some(CartError::BadMagic),
             "a machine booted a malformed image"
         );

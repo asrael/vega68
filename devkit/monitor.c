@@ -1,15 +1,18 @@
-#include "bios.h"
 #include "gfx.h"
+#include "sys.h"
 
 #define DEBOUNCE 20000
+#define LEN(a)   (sizeof(a) / sizeof((a)[0]))
 #define WINDOW   16
+
+i32 v68_peek(u32 address);
 
 static const char hex[] = "0123456789abcdef";
 
 static u32 monitor_stack[128];
 static const char *monitor_msg;
 static u16 pad_prev;
-static const u32 presets[] = {0x02000000, V68_CART_RAM, (u32)V68_VRAM, 0x01000000};
+static const u32 presets[] = {0x02000000, (u32)V68_VRAM, 0x00000000};
 
 static void puthex(u32 v) {
     for (i32 i = 28; i >= 0; i -= 4)
@@ -57,7 +60,7 @@ static void __attribute__((noreturn)) monitor_loop(void) {
         if (pressed & V68_PAD_RIGHT) dump16(cursor += WINDOW * WINDOW);
 
         if (pressed & (V68_PAD_L | V68_PAD_R)) {
-            preset = (preset + 1) % V68_LEN(presets);
+            preset = (preset + 1) % LEN(presets);
             dump16(cursor = presets[preset]);
         }
 
@@ -70,7 +73,7 @@ static void __attribute__((noreturn)) monitor_loop(void) {
 }
 
 u32 v68_fault_regs[17];
-u32 *const v68_monitor_sp = monitor_stack + V68_LEN(monitor_stack);
+u32 *const v68_monitor_sp = monitor_stack + LEN(monitor_stack);
 
 void v68_fault_dump(void) {
     const volatile u16 *frame = (const volatile u16 *)v68_fault_regs[16];
@@ -82,7 +85,7 @@ void v68_fault_dump(void) {
     v68_puts(" fv=");
     puthex(frame[3]);
 
-    for (usize i = 0; i < V68_LEN(v68_fault_regs) - 1; i++) {
+    for (usize i = 0; i < LEN(v68_fault_regs) - 1; i++) {
         v68_puts(i % 4 == 0 ? "\n" : " ");
         puthex(v68_fault_regs[i]);
     }

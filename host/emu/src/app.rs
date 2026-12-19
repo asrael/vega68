@@ -62,7 +62,7 @@ impl App {
                 self.input.drive_cursor();
 
                 self.system.bus.pads[0] = pads;
-                self.system.bus.mouse = self.input.pointer(self.system.bus.mode_next == 1);
+                self.system.bus.mouse = self.input.mouse_xy(self.system.bus.mode_next == 1);
                 self.system.bus.mouse_btn = buttons;
                 self.system.run_frame();
 

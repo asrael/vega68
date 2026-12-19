@@ -1,7 +1,7 @@
 #ifndef V68_GFX_H
 #define V68_GFX_H
 
-#include "sys.h"
+#include "types.h"
 
 #define V68_VRAM_SIZE         0x80000
 #define V68_TILE_COUNT        4096

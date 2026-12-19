@@ -12,17 +12,17 @@ const SKIP: [&str; 1] = ["interrupt"]; // wants the dropped C driver's interrupt
 
 fn run(bin: &Path) -> Result<(), &'static str> {
     let image = std::fs::read(bin).unwrap();
-    let mut bios = vec![0u8; ENTRY + image.len()];
+    let mut rom = vec![0u8; ENTRY + image.len()];
 
-    for slot in bios[..0x100].chunks_mut(4) {
+    for slot in rom[..0x100].chunks_mut(4) {
         slot.copy_from_slice(&0xDEAD_BEEFu32.to_be_bytes());
     }
 
-    bios[0..4].copy_from_slice(&0x3F0u32.to_be_bytes());
-    bios[4..8].copy_from_slice(&(ENTRY as u32).to_be_bytes());
-    bios[ENTRY..].copy_from_slice(&image);
+    rom[0..4].copy_from_slice(&0x3F0u32.to_be_bytes());
+    rom[4..8].copy_from_slice(&(ENTRY as u32).to_be_bytes());
+    rom[ENTRY..].copy_from_slice(&image);
 
-    let mut bus = Bus::flat(bios);
+    let mut bus = Bus::flat(&rom);
     let mut cpu = Cpu::default();
 
     bus.mem[FAIL_REG..FAIL_REG + 4].fill(0xFF);

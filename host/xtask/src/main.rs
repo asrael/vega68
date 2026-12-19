@@ -20,7 +20,7 @@ fn report(verb: &str, path: &Path) {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: cargo xtask <bios | bundle <name> [--release] [--run <args>] | cart <name> [--watch]>"
+        "usage: cargo xtask <bundle <name> [--release] [--run <args>] | cart <name> [--watch]>"
     );
     std::process::exit(2);
 }
@@ -30,11 +30,6 @@ fn main() {
     let cmd = args.next().unwrap_or_else(|| usage());
 
     match cmd.as_str() {
-        "bios" => match xtask::burn_rom() {
-            Ok(rom) => report("Burned", &rom),
-            Err(e) => die(e),
-        },
-
         "bundle" => {
             let name = args.next().unwrap_or_else(|| usage());
             let root = xtask::repo_root().unwrap_or_else(|e| die(e));

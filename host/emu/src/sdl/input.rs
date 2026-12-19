@@ -50,6 +50,7 @@ impl Input {
 
             SDL_GAMEPAD_AXIS_RIGHTX => self.rstick.0 = analog(raw),
             SDL_GAMEPAD_AXIS_RIGHTY => self.rstick.1 = analog(raw),
+
             _ => {}
         }
     }
@@ -97,7 +98,7 @@ impl Input {
         })
     }
 
-    pub fn pointer(&self, hi: bool) -> [u16; 2] {
+    pub fn mouse_xy(&self, hi: bool) -> [u16; 2] {
         let shift = !hi as u32;
 
         [

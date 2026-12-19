@@ -11,38 +11,11 @@
 .long	v68_rte_stub
 .long	v68_vblank_isr
 .long	v68_rte_stub
-
-.section .entry,"ax"
-	jmp	v68_reset
-	jmp	v68_monitor
-	jmp	v68_vsync
+.rept	224
+.long	v68_fault
+.endr
 
 .text
-.global	_start
-
-_start:
-	lea	__data_load, %a0
-	lea	__data_start, %a1
-	lea	__data_end, %a2
-
-0:	cmp.l	%a2, %a1
-	beq	1f
-	move.l	(%a0)+, (%a1)+
-	bra	0b
-
-1:	lea	__bss_start, %a0
-	lea	__bss_end, %a1
-
-2:	cmp.l	%a1, %a0
-	beq	3f
-	clr.l	(%a0)+
-	bra	2b
-
-3:	jsr	main
-
-halt:
-	bra	halt
-
 .global	v68_fault
 
 v68_fault:

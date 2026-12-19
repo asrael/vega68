@@ -1,12 +1,10 @@
 pub mod apu;
-mod bios;
 pub mod bus;
 pub mod cart;
 pub mod cpu;
 pub mod system;
 pub mod vdp;
 
-pub use bios::BIOS;
 pub use system::System;
 
 pub fn fnv1a64(bytes: impl IntoIterator<Item = u8>) -> u64 {

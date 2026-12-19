@@ -8,15 +8,14 @@ use vega68::vdp;
 
 #[test]
 #[ignore = "measurement, not a check: cargo test -p vega68 --test calibrate -- --ignored --nocapture"]
-fn instructions_per_line_on_the_demo_and_sound_carts() {
-    let bios = common::bios();
+fn instructions_per_line_on_the_hello_and_sound_carts() {
     let root = xtask::repo_root().unwrap();
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let demo = xtask::build_cart(&root.join("carts/demo"), tmp).unwrap();
+    let hello = xtask::build_cart(&root.join("carts/hello"), tmp).unwrap();
     let sound = xtask::build_cart(&root.join("host/emu/tests/fixtures/sound"), tmp).unwrap();
 
-    for (name, path, frames) in [("demo", demo, 600), ("sound", sound, 120)] {
-        let mut sys = System::new(&bios, &std::fs::read(path).unwrap()).unwrap();
+    for (name, path, frames) in [("hello", hello, 600), ("sound", sound, 120)] {
+        let mut sys = System::new(&std::fs::read(path).unwrap()).unwrap();
 
         for _ in 0..frames {
             sys.run_frame();

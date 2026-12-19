@@ -1,13 +1,10 @@
 use crate::apu::Apu;
 use crate::vdp;
 
-pub const BIOS_SIZE: u32 = 0x0010_0000;
-pub const CART_BASE: u32 = 0x0100_0000;
+pub const CART_BASE: u32 = 0x0000_0000;
 pub const CART_SIZE: u32 = 0x0100_0000;
 pub const RAM_BASE: u32 = 0x0200_0000;
 pub const RAM_SIZE: u32 = 0x0040_0000;
-pub const BIOS_PARTITION: u32 = 0x0002_0000;
-pub const STACK_TOP: u32 = RAM_BASE + BIOS_PARTITION;
 pub const VRAM_BASE: u32 = 0x0300_0000;
 pub const VRAM_SIZE: u32 = 0x0008_0000;
 pub const PALETTE_BASE: u32 = 0x0308_0000;
@@ -87,13 +84,8 @@ pub struct Bus {
     pub reset_reason: u16,
 }
 
-impl Bus {
-    pub fn new(bios: Vec<u8>) -> Self {
-        assert!(bios.len() as u32 <= BIOS_SIZE, "BIOS image exceeds window");
-
-        let mut mem = vec![0u8; MEM_END as usize];
-        mem[..bios.len()].copy_from_slice(&bios);
-
+impl Default for Bus {
+    fn default() -> Self {
         Self {
             apu: Apu::new(),
             brightness: 255,
@@ -104,7 +96,7 @@ impl Bus {
             line: 0,
             line_compare: 0,
             line_interval: 0,
-            mem,
+            mem: vec![0u8; MEM_END as usize],
             mode: 0,
             mode_next: 0,
             mouse: [0; 2],
@@ -113,12 +105,18 @@ impl Bus {
             reset_reason: 0,
         }
     }
+}
 
-    pub fn flat(image: Vec<u8>) -> Self {
-        Self {
+impl Bus {
+    pub fn flat(image: &[u8]) -> Self {
+        let mut bus = Self {
             flat: true,
-            ..Self::new(image)
-        }
+            ..Self::default()
+        };
+
+        bus.mem[..image.len()].copy_from_slice(image);
+
+        bus
     }
 
     pub fn mode(&self) -> &'static vdp::Mode {
@@ -155,7 +153,7 @@ impl Bus {
 
         if self.flat || within(RAM_BASE, RAM_SIZE) {
             Access::Write
-        } else if within(CART_BASE, CART_SIZE) || within(0, BIOS_SIZE) {
+        } else if within(CART_BASE, CART_SIZE) {
             Access::Read
         } else if within(VRAM_BASE, VRAM_SIZE)
             || within(PALETTE_BASE, PALETTE_SIZE)
@@ -281,7 +279,7 @@ mod tests {
     use super::*;
 
     fn bus() -> Bus {
-        Bus::new(vec![0; 8])
+        Bus::default()
     }
 
     #[test]
@@ -370,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn pointer_position_and_buttons_read_back() {
+    fn mouse_position_and_buttons_read_back() {
         let mut b = bus();
 
         b.mouse = [319, 7];
@@ -407,19 +405,18 @@ mod tests {
 
     #[test]
     fn rom_windows_read_but_refuse_writes() {
-        let mut b = Bus::new(vec![0x12, 0x34, 0x56, 0x78]);
+        let mut b = bus();
 
-        b.mem[CART_BASE as usize] = 0x9A;
+        b.mem[..4].copy_from_slice(&[0x12, 0x34, 0x56, 0x78]);
 
-        assert_eq!(b.read(0, 4), Ok(0x1234_5678));
-        assert_eq!(b.read(CART_BASE, 1), Ok(0x9A));
+        assert_eq!(b.read(CART_BASE, 4), Ok(0x1234_5678));
         assert_eq!(
-            b.read(BIOS_SIZE - 4, 4),
+            b.read(CART_BASE + CART_SIZE - 4, 4),
             Ok(0),
             "the window past the image is still rom"
         );
 
-        for a in [0, 0x70, 0x78, BIOS_SIZE - 1, CART_BASE, RAM_BASE - 1] {
+        for a in [CART_BASE, 0x70, 0x78, CART_BASE + CART_SIZE - 1] {
             assert_eq!(b.write(a, 0xFF, 1), Err(BusError), "{a:#010x}");
         }
 
@@ -428,7 +425,6 @@ mod tests {
             [0x12, 0x34, 0x56, 0x78],
             "a refused write landed"
         );
-        assert_eq!(b.mem[CART_BASE as usize], 0x9A, "a refused write landed");
     }
 
     #[test]
@@ -436,8 +432,8 @@ mod tests {
         let mut b = bus();
 
         for a in [
-            BIOS_SIZE,
-            CART_BASE - 1,
+            CART_BASE + CART_SIZE,
+            RAM_BASE - 1,
             RAM_BASE + RAM_SIZE,
             VRAM_BASE - 1,
             PALETTE_BASE + PALETTE_SIZE,
@@ -488,9 +484,14 @@ mod tests {
         assert_eq!(
             b.write(RAM_BASE - 2, 0xAABB_CCDD, 4),
             Err(BusError),
-            "a write that starts in cart rom reached ram"
+            "a write that starts below ram reached it"
         );
-        assert_eq!(b.read(RAM_BASE - 2, 4), Ok(0), "rom into ram reads through");
+        assert_eq!(b.read(RAM_BASE - 2, 4), Err(BusError));
+        assert_eq!(
+            b.mem[RAM_BASE as usize..RAM_BASE as usize + 2],
+            [0, 0],
+            "the mapped half of a faulting write landed"
+        );
         assert_eq!(
             b.read(u32::MAX - 1, 4),
             Err(BusError),
@@ -511,7 +512,7 @@ mod tests {
 
     #[test]
     fn a_flat_bus_is_writable_everywhere_and_never_faults() {
-        let mut b = Bus::flat(vec![0; 8]);
+        let mut b = Bus::flat(&[0; 8]);
 
         assert_eq!(b.write(0x3F0, 0x1234_5678, 4), Ok(()));
         assert_eq!(b.read(0x3F0, 4), Ok(0x1234_5678));
