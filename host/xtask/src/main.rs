@@ -1,5 +1,7 @@
 use std::path::Path;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
+
+const POLL: Duration = Duration::from_millis(150);
 
 fn die(e: String) -> ! {
     eprintln!("{e}");
@@ -8,6 +10,16 @@ fn die(e: String) -> ! {
 
 fn mtime(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+fn rebuild(cart_dir: &Path, out_dir: &Path, v68: &Path) {
+    let before = mtime(v68);
+
+    match xtask::build_cart(cart_dir, out_dir) {
+        Ok(v68) if mtime(&v68) != before => report("Built", &v68),
+        Ok(_) => {}
+        Err(e) => eprintln!("{e}"),
+    }
 }
 
 fn report(verb: &str, path: &Path) {
@@ -20,7 +32,7 @@ fn report(verb: &str, path: &Path) {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: cargo xtask <bundle <name> [--release] [--run <args>] | cart <name> [--watch]>"
+        "usage: cargo xtask <bundle <name> [--release] [--run <args>] | cart <name> [--watch] | run <name> [--watch]>"
     );
     std::process::exit(2);
 }
@@ -82,16 +94,48 @@ fn main() {
                 let v68 = out_dir.join(format!("{name}.v68"));
 
                 loop {
-                    std::thread::sleep(std::time::Duration::from_millis(150));
-                    let before = mtime(&v68);
-
-                    match xtask::build_cart(&cart_dir, &out_dir) {
-                        Ok(v68) if mtime(&v68) != before => report("Built", &v68),
-                        Ok(_) => {}
-                        Err(e) => eprintln!("{e}"),
-                    }
+                    std::thread::sleep(POLL);
+                    rebuild(&cart_dir, &out_dir, &v68);
                 }
             }
+        }
+
+        "run" => {
+            let name = args.next().unwrap_or_else(|| usage());
+            let watch = matches!(args.next().as_deref(), Some("--watch"));
+            let root = xtask::repo_root().unwrap_or_else(|e| die(e));
+            let out_dir = root.join("target/carts");
+            let cart_dir = root.join("carts").join(&name);
+            let v68 = xtask::build_cart(&cart_dir, &out_dir).unwrap_or_else(|e| die(e));
+
+            report("Built", &v68);
+
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            let mut emu = std::process::Command::new(cargo);
+
+            emu.args(["run", "--quiet", "-p", "vega68", "--"]).arg(&v68);
+
+            if watch {
+                emu.arg("--watch");
+            }
+
+            let mut emu = emu
+                .current_dir(&root)
+                .spawn()
+                .unwrap_or_else(|e| die(format!("failed to start the emulator: {e}")));
+
+            let status = loop {
+                match emu.try_wait() {
+                    Ok(Some(status)) => break status,
+                    Ok(None) if watch => rebuild(&cart_dir, &out_dir, &v68),
+                    Ok(None) => {}
+                    Err(e) => die(format!("lost the emulator: {e}")),
+                }
+
+                std::thread::sleep(POLL);
+            };
+
+            std::process::exit(status.code().unwrap_or(1));
         }
 
         _ => usage(),
