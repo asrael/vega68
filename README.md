@@ -18,7 +18,7 @@ int main(void) {
     v68_vblank_enable(0);
 
     while (true)
-        v68_vsync();
+        v68_vsync(); // wait for the frame
 }
 ```
 
