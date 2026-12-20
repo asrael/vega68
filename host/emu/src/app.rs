@@ -55,6 +55,7 @@ impl App {
                 if pads & bus::PAD_A != 0 {
                     buttons |= bus::MOUSE_L;
                 }
+
                 if pads & bus::PAD_B != 0 {
                     buttons |= bus::MOUSE_R;
                 }
