@@ -8,13 +8,15 @@ use vega68::cart;
 use app::App;
 use watch::Watch;
 
+const DEFAULT_CART: &str = "target/carts/hello.v68";
+
 fn error(msg: &str) -> ! {
     eprintln!("{msg}");
     std::process::exit(1);
 }
 
 fn usage() -> ! {
-    eprintln!("usage: vega68 <cart.v68> [--headless N] [--scale K] [--watch]");
+    eprintln!("usage: vega68 [cart.v68] [--headless N] [--scale K] [--watch]");
     std::process::exit(2);
 }
 
@@ -64,9 +66,13 @@ fn main() {
         }
 
         None => {
-            let cart_path = cart_path.unwrap_or_else(|| usage());
+            let hint = match cart_path {
+                Some(_) => "",
+                None => "; build it with `cargo xtask cart hello`",
+            };
+            let cart_path = cart_path.unwrap_or_else(|| DEFAULT_CART.into());
             let file = std::fs::read(&cart_path)
-                .unwrap_or_else(|e| error(&format!("failed to read {cart_path}: {e}")));
+                .unwrap_or_else(|e| error(&format!("failed to read {cart_path}: {e}{hint}")));
             let system = System::new(&file)
                 .unwrap_or_else(|e| error(&format!("{cart_path} is not a valid cart: {e}")));
 
