@@ -113,6 +113,20 @@ void v68_text(i32 x, i32 y, const char *s, i32 scale, u8 color) {
     }
 }
 
+void v68_tile_fill(i32 tile, i32 w, i32 h, u8 color) {
+    i32 s = 3 + requested_mode;
+    i32 m = (1 << s) - 1;
+    i32 cols = (w + m) >> s;
+    volatile u8 *bank = requested_mode ? (volatile u8 *)V68_TILES_HI : V68_VRAM;
+
+    for (i32 r = 0; r < h; r++) {
+        for (i32 c = 0; c < w; c++) {
+            bank[((u32)(tile + (r >> s) * cols + (c >> s)) << 2 * s) + (u32)(((r & m) << s) + (c & m))] =
+                color;
+        }
+    }
+}
+
 i32 v68_tile_px(void) {
     return 8 << requested_mode;
 }

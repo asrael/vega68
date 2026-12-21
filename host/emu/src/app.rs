@@ -7,7 +7,10 @@ use vega68::vdp::HI;
 use crate::sdl::{AudioOut, Input, Platform};
 use crate::watch::Watch;
 
+const DRIFT_DIVISOR: i64 = 32;
 const FRAME: Duration = Duration::from_nanos(16_666_667);
+const MAX_DRIFT: i64 = 2_000_000;
+const SAMPLE_NANOS: i64 = 1_000_000_000 / 48_000;
 
 pub struct App {
     audio: Option<AudioOut>,
@@ -39,12 +42,7 @@ impl App {
             }
 
             let now = Instant::now();
-            let due = match &self.audio {
-                Some(a) => a.queued() <= a.target() || now >= self.next_frame + 4 * FRAME,
-                None => now >= self.next_frame,
-            };
-
-            if due {
+            if now >= self.next_frame {
                 if let Some(w) = &mut self.watch {
                     w.poll(&mut self.system);
                 }
@@ -71,25 +69,32 @@ impl App {
                     return code as i32;
                 }
 
-                if let Some(a) = &self.audio {
-                    a.push(&self.system.bus.apu.frame);
-                }
+                let drift = match &self.audio {
+                    Some(a) => {
+                        let ahead = a.queued() as i64 - a.target() as i64;
+
+                        a.push(&self.system.bus.apu.frame);
+
+                        (ahead * SAMPLE_NANOS / DRIFT_DIVISOR).clamp(-MAX_DRIFT, MAX_DRIFT)
+                    }
+                    None => 0,
+                };
 
                 self.system.render(&mut self.frame);
 
                 let mode = self.system.mode();
                 self.platform
                     .present(&self.frame[..mode.w * mode.h], mode.w, mode.h);
-                self.next_frame = (self.next_frame + FRAME).max(now - FRAME);
+                let step = Duration::from_nanos((FRAME.as_nanos() as i64 + drift) as u64);
+
+                self.next_frame = (self.next_frame + step).max(now - FRAME);
             }
 
-            let wake = match &self.audio {
-                Some(_) => now + FRAME / 8,
-                None => self.next_frame,
-            };
-
-            self.platform
-                .wait(wake.saturating_duration_since(Instant::now()).as_millis() as i32);
+            self.platform.wait(
+                self.next_frame
+                    .saturating_duration_since(Instant::now())
+                    .as_millis() as i32,
+            );
         }
     }
 

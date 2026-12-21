@@ -93,6 +93,7 @@ i32 v68_screen_w(void);
 void v68_scroll(i32 plane, u16 h, u16 v);
 void v68_sprite(i32 i, V68_SpriteDesc desc);
 void v68_text(i32 x, i32 y, const char *s, i32 scale, u8 color);
+void v68_tile_fill(i32 tile, i32 w, i32 h, u8 color);
 i32 v68_tile_px(void);
 
 #endif

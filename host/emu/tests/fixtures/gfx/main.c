@@ -1,16 +1,7 @@
 #include "v68.h"
 
-static void tiles(i32 first, i32 count, u8 color) {
-    i32 t = v68_tile_px();
-    volatile u8 *bank = t == 16 ? (volatile u8 *)V68_TILES_HI : (volatile u8 *)V68_TILES;
-
-    for (i32 i = first * t * t; i < (first + count) * t * t; i++) {
-        bank[i] = color;
-    }
-}
-
 static void draw(void) {
-    i32 cells = (40 + v68_tile_px() - 1) / v68_tile_px();
+    i32 side = (40 + v68_tile_px() - 1) / v68_tile_px() * v68_tile_px();
 
     v68_canvas(0, 1);
     *v68_pixel(0, 0) = 1;
@@ -21,9 +12,11 @@ static void draw(void) {
     }
 
     v68_fill(200, 100, 30, 20, 4);
-    tiles(1000, cells * cells, 5);
-    tiles(1100, 1, 2);
+    v68_tile_fill(1000, side, side, 5);
+    v68_tile_fill(1100, v68_tile_px(), v68_tile_px(), 2);
+    v68_tile_fill(1200, 12, 10, 4);
     v68_sprite(0, (V68_SpriteDesc){ .x = 300, .y = 200, .tile = 1000, .w = 40, .h = 40 });
+    v68_sprite(2, (V68_SpriteDesc){ .x = 50, .y = 150, .tile = 1200, .w = 12, .h = 10 });
 }
 
 int main(void) {

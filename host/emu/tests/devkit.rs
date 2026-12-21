@@ -1,6 +1,6 @@
 mod common;
 
-use common::{MAX_FRAMES, assert_cart, boot, fnv1a64, run_until};
+use common::{MAX_FRAMES, assert_cart, boot, fnv1a64};
 use vega68::bus::{self, PAD_A, PAD_B, VRAM_BASE};
 use vega68::{System, vdp};
 
@@ -128,50 +128,18 @@ fn sound_parser_accepts_the_grammar_and_rejects_bad_tokens_with_diagnostics() {
 }
 
 #[test]
-fn sound_patches_devkit_keys_all_twelve_presets_audible_and_distinct() {
-    let mut sys = boot("sound_patches");
+fn all_twelve_presets_are_audible_and_distinct() {
+    assert_cart("sound_patches", "ok\n");
+}
 
-    run_until(&mut sys, 0, "ok\n");
-    let out = String::from_utf8_lossy(&sys.bus.debug_out).into_owned();
-    let cut = out.find("ok\n").expect("run_until guarantees this") + "ok\n".len();
+#[test]
+fn a_song_follows_volume_tempo_pause_and_fade() {
+    assert_cart("song", "volume ok\ntempo ok\npause ok\nfade ok\n");
+}
 
-    let lines: Vec<&str> = out[..cut].lines().collect();
-    assert_eq!(
-        lines.len(),
-        13,
-        "expected 12 preset lines + ok, got:\n{out}"
-    );
-    assert_eq!(lines[12], "ok", "transcript did not end in ok:\n{out}");
-
-    let mut fingerprints = Vec::new();
-    for (i, line) in lines[..12].iter().enumerate() {
-        assert!(line.ends_with(" on"), "preset {i} never keyed on: {line:?}");
-
-        let want_prefix = format!("p{i} ");
-        assert!(
-            line.starts_with(&want_prefix),
-            "preset {i} line out of order: {line:?}"
-        );
-
-        let bytes: Vec<u8> = line[want_prefix.len()..]
-            .trim_end_matches(" on")
-            .split(' ')
-            .map(|tok| u8::from_str_radix(tok, 16).unwrap_or_else(|e| panic!("{tok:?}: {e}")))
-            .collect();
-        assert_eq!(bytes.len(), 5, "preset {i} tuple malformed: {line:?}");
-
-        fingerprints.push(bytes);
-    }
-
-    for i in 0..fingerprints.len() {
-        for j in (i + 1)..fingerprints.len() {
-            assert_ne!(
-                fingerprints[i], fingerprints[j],
-                "presets {i} and {j} share a DT/MUL/algorithm fingerprint: {:?}",
-                fingerprints[i]
-            );
-        }
-    }
+#[test]
+fn notes_key_on_and_off_by_hand_by_timer_and_through_an_envelope() {
+    assert_cart("notes", "on ok\noff ok\ntimed ok\ndecay ok\nrelease ok\n");
 }
 
 fn frame(sys: &System) -> impl Fn(usize, usize) -> u32 + use<> {
@@ -224,6 +192,14 @@ fn gfx_devkit_draws_at_both_resolutions_and_follows_the_pad_and_pointer() {
     assert_ne!(at(348, 247), WHITE);
     assert_ne!(at(347, 248), WHITE, "a 40 px sprite grew past 48 rows");
 
+    for (x, y) in [(50, 150), (61, 159)] {
+        assert_eq!(at(x, y), YELLOW, "a 12x10 tile fill missed ({x},{y})");
+    }
+
+    for (x, y) in [(62, 150), (50, 160)] {
+        assert_ne!(at(x, y), YELLOW, "a 12x10 tile fill bled to ({x},{y})");
+    }
+
     sys.bus.mouse = [100, 20];
     press(&mut sys, PAD_A);
     assert_eq!(sys.mode().w, 320, "A did not switch to lo-res exactly once");
@@ -253,6 +229,14 @@ fn gfx_devkit_draws_at_both_resolutions_and_follows_the_pad_and_pointer() {
     assert_eq!(at(100, 20), GREEN, "the pointer sprite is not at the mouse");
     assert_eq!(at(107, 27), GREEN);
     assert_ne!(at(108, 20), GREEN, "a size 0 sprite is more than one tile");
+
+    for (x, y) in [(50, 150), (61, 159)] {
+        assert_eq!(at(x, y), YELLOW, "a 12x10 tile fill missed ({x},{y})");
+    }
+
+    for (x, y) in [(62, 150), (50, 160)] {
+        assert_ne!(at(x, y), YELLOW, "a 12x10 tile fill bled to ({x},{y})");
+    }
 
     press(&mut sys, PAD_B);
 

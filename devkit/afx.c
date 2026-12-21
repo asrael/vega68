@@ -31,6 +31,10 @@ typedef struct {
 static const u8 alg_carriers[8] = { 0x08, 0x08, 0x08, 0x08, 0x0A, 0x0E, 0x0E, 0x0F };
 
 #define V68_PSG_LEVEL_BASE  6
+#define ENV_HOLD            0
+#define ENV_ATTACK          1
+#define ENV_DECAY           2
+#define ENV_RELEASE         3
 #define V68_PERC_LEVEL_BASE 3
 
 static V68_Ev pool[V68_SOUND_POOL];
@@ -44,6 +48,21 @@ static u16 section_base;
 static u8  section_tracks;
 static u32 section_frames_left;
 static V68_TrackState state[V68_SOUND_MAX_ACTIVE];
+static u16 note_frames[12];
+static struct {
+    V68_Envelope env;
+    bool set;
+    u8 stage, peak, from, t;
+} shaped[4];
+static u8 volume = 15;
+static u8 volume_now = 15;
+static u8 fade_from, fade_to;
+static u16 fade_left, fade_total;
+static u16 tempo = 100;
+static u16 tempo_acc;
+static bool paused;
+
+static void audio_tick(void);
 
 const u16 v68_fnum[12] = {
     644, 682, 723, 766, 811, 859, 910, 965, 1022, 1083, 1147, 1215,
@@ -621,18 +640,92 @@ static u8 level_steps(u8 level) {
     return level == 0 || level > 15 ? 0 : (u8)(15 - level);
 }
 
-void v68_note_off(u8 ch) {
-    if (ch < 8)
-        *V68_AUDIO_KEYON = ch;
-    else
-        V68_AUDIO_CH(ch)[0x02] = 15;
+void v68_note(u8 ch, u8 note, u8 level, u16 frames) {
+    if (ch >= 12 || frames == 0)
+        return;
+
+    v68_note_on(ch, note, level);
+    note_frames[ch] = frames;
+    v68_sound_hook = audio_tick;
 }
 
-void v68_note_on(u8 ch, u8 note, u8 level) {
+static void shape_start(u8 ch, u8 peak) {
+    volatile u8 *atten = &V68_AUDIO_CH(ch)[0x02];
+
+    if (ch > 11 || !shaped[ch - 8].set) {
+        *atten = peak;
+        return;
+    }
+
+    shaped[ch - 8].peak = peak;
+    shaped[ch - 8].t = 0;
+    shaped[ch - 8].stage = shaped[ch - 8].env.attack ? ENV_ATTACK : ENV_DECAY;
+    *atten = shaped[ch - 8].env.attack ? 15 : peak;
+}
+
+static void shape_tick(u8 ch) {
+    volatile u8 *atten = &V68_AUDIO_CH(ch)[0x02];
+    V68_Envelope env = shaped[ch - 8].env;
+    i32 peak = shaped[ch - 8].peak;
+    i32 hold = peak + (15 - peak) * (15 - (env.sustain > 15 ? 15 : env.sustain)) / 15;
+    i32 from = peak, to = hold, frames = env.decay;
+
+    if (shaped[ch - 8].stage == ENV_HOLD)
+        return;
+
+    if (shaped[ch - 8].stage == ENV_ATTACK) {
+        from = 15;
+        to = peak;
+        frames = env.attack;
+    } else if (shaped[ch - 8].stage == ENV_RELEASE) {
+        from = shaped[ch - 8].from;
+        to = 15;
+        frames = env.release;
+    }
+
+    if (++shaped[ch - 8].t < frames) {
+        *atten = (u8)(from + (to - from) * shaped[ch - 8].t / frames);
+        return;
+    }
+
+    *atten = (u8)to;
+    shaped[ch - 8].t = 0;
+    shaped[ch - 8].stage = shaped[ch - 8].stage == ENV_ATTACK ? ENV_DECAY : ENV_HOLD;
+}
+
+void v68_psg_envelope(u8 ch, V68_Envelope env) {
+    if (ch < 8 || ch > 11)
+        return;
+
+    shaped[ch - 8].env = env;
+    shaped[ch - 8].set = true;
+    v68_sound_hook = audio_tick;
+}
+
+void v68_note_off(u8 ch) {
+    volatile u8 *atten = &V68_AUDIO_CH(ch)[0x02];
+
+    if (ch < 8) {
+        *V68_AUDIO_KEYON = ch;
+    } else if (ch < 12 && shaped[ch - 8].set && shaped[ch - 8].env.release && *atten < 15) {
+        shaped[ch - 8].from = *atten;
+        shaped[ch - 8].t = 0;
+        shaped[ch - 8].stage = ENV_RELEASE;
+    } else {
+        if (ch < 12)
+            shaped[ch - 8].stage = ENV_HOLD;
+
+        *atten = 15;
+    }
+}
+
+static void key_on(u8 ch, u8 note, u32 steps) {
     static const u8 noise_ctrl[3] = { 0x02, 0x05, 0x04 };
-    u32 steps = level_steps(level);
     i32 pc = note % 12;
     i32 oct = note / 12;
+
+    if (ch < 12)
+        note_frames[ch] = 0;
 
     if (ch < 8) {
         u16 fnum = v68_fnum[pc];
@@ -644,7 +737,7 @@ void v68_note_on(u8 ch, u8 note, u8 level) {
         u32 atten = V68_PERC_LEVEL_BASE + steps;
 
         V68_AUDIO_CH(11)[0x00] = noise_ctrl[note < 3 ? note : 0];
-        V68_AUDIO_CH(11)[0x02] = atten > 15 ? 15 : (u8)atten;
+        shape_start(11, atten > 15 ? 15 : (u8)atten);
     } else {
         u32 atten = V68_PSG_LEVEL_BASE + steps;
         u32 period = v68_psg_period[pc];
@@ -653,8 +746,16 @@ void v68_note_on(u8 ch, u8 note, u8 level) {
 
         V68_AUDIO_CH(ch)[0x00] = (u8)(period >> 8);
         V68_AUDIO_CH(ch)[0x01] = (u8)(period & 0xFF);
-        V68_AUDIO_CH(ch)[0x02] = atten > 15 ? 15 : (u8)atten;
+        shape_start(ch, atten > 15 ? 15 : (u8)atten);
     }
+}
+
+void v68_note_on(u8 ch, u8 note, u8 level) {
+    key_on(ch, note, level_steps(level));
+}
+
+static u32 volume_steps(void) {
+    return volume_now == 0 ? 64 : (u32)(15 - volume_now);
 }
 
 static void dispatch_event(const V68_Track *trk, u16 idx) {
@@ -663,7 +764,54 @@ static void dispatch_event(const V68_Track *trk, u16 idx) {
     if (note == 0)
         v68_note_off(trk->ch);
     else
-        v68_note_on(trk->ch, (u8)(note - 2), trk->level);
+        key_on(trk->ch, (u8)(note - 2), level_steps(trk->level) + volume_steps());
+}
+
+static void fm_levels(const V68_Track *trk) {
+    const V68_Patch *patch = trk->patch_ptr ? trk->patch_ptr : &v68_patches[trk->patch];
+    volatile u8 *reg = V68_AUDIO_CH(trk->ch);
+    u8 carriers = alg_carriers[patch->fb_alg & 0x07];
+    u32 steps = level_steps(trk->level) + volume_steps();
+
+    for (u8 op = 0; op < 4; op++)
+        if (carriers & (1 << op)) {
+            u32 tl = patch->op[op][1] + steps * 3;
+
+            reg[op * 7 + 1] = tl > 127 ? 127 : (u8)tl;
+        }
+}
+
+static void silence(void) {
+    if (!playing)
+        return;
+
+    for (u8 t = 0; t < section_tracks; t++)
+        v68_note_off(playing->sections[section].tracks[t].ch);
+}
+
+static void set_volume(u8 v) {
+    i32 before = (i32)volume_steps();
+
+    if (v == volume_now)
+        return;
+
+    volume_now = v;
+
+    if (!playing)
+        return;
+
+    for (u8 t = 0; t < section_tracks; t++) {
+        const V68_Track *trk = &playing->sections[section].tracks[t];
+        volatile u8 *atten = &V68_AUDIO_CH(trk->ch)[0x02];
+
+        if (trk->ch < 8) {
+            fm_levels(trk);
+        } else if (*atten < 15) {
+            i32 a = *atten + (i32)volume_steps() - before;
+
+            *atten = a < 0 ? 0 : a > 15 ? 15 : (u8)a;
+        }
+    }
 }
 
 static u16 section_layout_base(u8 sec) {
@@ -713,19 +861,7 @@ static void section_enter(u8 sec) {
 
         if (trk->ch < 8) {
             v68_fm_patch(trk->ch, patch);
-
-            u8 steps = level_steps(trk->level);
-
-            if (steps > 0) {
-                volatile u8 *pg = V68_AUDIO_CH(trk->ch);
-                u8 carriers = alg_carriers[patch->fb_alg & 0x07];
-
-                for (u8 op = 0; op < 4; op++)
-                    if (carriers & (1 << op)) {
-                        u32 tl = (u32)pg[op * 7 + 1] + (u32)steps * 3;
-                        pg[op * 7 + 1] = tl > 127 ? 127 : (u8)tl;
-                    }
-            }
+            fm_levels(trk);
         }
 
         if (patch->echo)
@@ -740,10 +876,7 @@ static void section_enter(u8 sec) {
     *V68_AUDIO_ESEND = esend;
 }
 
-static void sound_tick(void) {
-    if (!playing)
-        return;
-
+static void song_step(void) {
     const V68_Section *s = &playing->sections[section];
 
     for (u8 t = 0; t < section_tracks; t++) {
@@ -783,8 +916,57 @@ static void sound_tick(void) {
     }
 }
 
+static void song_tick(void) {
+    if (!playing || paused)
+        return;
+
+    if (fade_left) {
+        fade_left--;
+        set_volume((u8)(fade_to + (fade_from - fade_to) * (i32)fade_left / fade_total));
+    }
+
+    for (tempo_acc += tempo; tempo_acc >= 100; tempo_acc -= 100)
+        song_step();
+}
+
+static void audio_tick(void) {
+    song_tick();
+
+    for (u8 ch = 0; ch < 12; ch++)
+        if (note_frames[ch] && --note_frames[ch] == 0)
+            v68_note_off(ch);
+
+    for (u8 ch = 8; ch < 12; ch++)
+        if (shaped[ch - 8].set)
+            shape_tick(ch);
+}
+
+void v68_song_fade(u8 to, u16 frames) {
+    fade_from = volume_now;
+    fade_to = to > 15 ? 15 : to;
+    fade_left = fade_total = frames;
+
+    if (frames == 0)
+        set_volume(fade_to);
+}
+
+void v68_song_pause(void) {
+    silence();
+    paused = true;
+}
+
+void v68_song_resume(void) {
+    paused = false;
+}
+
 i32 v68_song_start(const V68_Song *song) {
     v68_song_stop();
+
+    fade_left = 0;
+    paused = false;
+    tempo = 100;
+    tempo_acc = 0;
+    volume_now = volume;
 
     if (song->loop_section >= song->section_count) {
         v68_puts("sound: bad loop section\n");
@@ -799,19 +981,23 @@ i32 v68_song_start(const V68_Song *song) {
     }
 
     playing = song;
-    v68_sound_hook = sound_tick;
+    v68_sound_hook = audio_tick;
     section_enter(0);
 
     return 0;
 }
 
 void v68_song_stop(void) {
-    if (playing && section_tracks > 0) {
-        const V68_Section *s = &playing->sections[section];
-
-        for (u8 t = 0; t < s->track_count; t++)
-            v68_note_off(s->tracks[t].ch);
-    }
-
+    silence();
     sound_clear();
+}
+
+void v68_song_tempo(u16 percent) {
+    tempo = percent;
+}
+
+void v68_song_volume(u8 v) {
+    volume = v > 15 ? 15 : v;
+    fade_left = 0;
+    set_volume(volume);
 }
