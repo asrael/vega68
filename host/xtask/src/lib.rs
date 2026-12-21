@@ -3,10 +3,13 @@ use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 pub const BUNDLE_MAGIC: [u8; 8] = *b"V68BNDL\0";
 pub const CART_MAX: usize = 0x0100_0000;
+
+const CC_ENV: &str = "V68_CC";
+const FOLD_MEM_OFFSETS_SINCE: u32 = 14;
 
 pub fn build_cart(cart_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     static LOCK: Mutex<()> = Mutex::new(());
@@ -36,6 +39,10 @@ pub fn build_cart(cart_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     .map(String::from)
     .to_vec();
 
+    if gcc_major()? >= FOLD_MEM_OFFSETS_SINCE {
+        args.push("-fno-fold-mem-offsets".to_owned());
+    }
+
     args.extend([
         format!("-I{}", s(&root.join("devkit"))),
         "-flto".to_owned(),
@@ -55,7 +62,8 @@ pub fn build_cart(cart_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     inputs.extend(devkit_sources.clone());
     inputs.push(carts.join("cart.ld"));
 
-    let want = args.join("\n");
+    let cc = cc();
+    let want = format!("{cc}\n{}", args.join("\n"));
 
     args.extend(["-o".to_owned(), s(&elf)]);
 
@@ -65,7 +73,7 @@ pub fn build_cart(cart_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
 
     prepare_out(out_dir, &v68)?;
     status("Compiling", &name);
-    run("m68k-elf-gcc", &args)?;
+    run(&cc, &args)?;
     run(
         "m68k-elf-objcopy",
         &["-O", "binary", &s(&elf), &s(&v68_tmp)],
@@ -210,6 +218,32 @@ fn prepare_out(out_dir: &Path, v68: &Path) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+fn cc() -> String {
+    std::env::var(CC_ENV).unwrap_or_else(|_| "m68k-elf-gcc".to_owned())
+}
+
+fn gcc_major() -> Result<u32, String> {
+    static MAJOR: OnceLock<Result<u32, String>> = OnceLock::new();
+
+    MAJOR
+        .get_or_init(|| {
+            let cc = cc();
+            let out = Command::new(&cc)
+                .arg("-dumpversion")
+                .output()
+                .map_err(|e| format!("failed to spawn {cc}: {e}"))?;
+            let version = String::from_utf8_lossy(&out.stdout);
+
+            version
+                .trim()
+                .split('.')
+                .next()
+                .and_then(|major| major.parse().ok())
+                .ok_or_else(|| format!("{cc} reported an unreadable version: {version:?}"))
+        })
+        .clone()
 }
 
 fn publish(tmp: &Path, dst: &Path) -> Result<(), String> {
