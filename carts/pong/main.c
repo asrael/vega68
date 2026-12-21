@@ -34,6 +34,11 @@
 #define SERVE_VY      (3 << (FRAC_BITS - 1))
 #define SERVE_FRAMES    45
 
+#define TRAIL_MAX        4
+#define TRAIL_TILE    1020
+#define TRAIL_START   (3 << FRAC_BITS)
+#define TRAIL_STEP      96
+
 #define PADDLE_W         4
 #define PADDLE_H        28
 #define PADDLE_TILE   1010
@@ -54,6 +59,11 @@
 #define AI_SCORE_X    (SCREEN_W / 2 + SCORE_GAP)
 #define WIN_SCORE       11
 
+#define MESSAGE_SCALE    2
+#define MESSAGE_Y       56
+#define PROMPT_Y       112
+#define MATCH_FRAMES    90
+
 #define SFX_CH           8
 #define NOTE_MISS       36
 #define NOTE_WALL       60
@@ -61,6 +71,7 @@
 
 #define BLACK   0
 #define WHITE   1
+#define TRAIL   2
 
 static void ball_sfx(u8 note) {
     v68_note_on(SFX_CH, note, 12);
@@ -95,6 +106,17 @@ static void draw_message(i32 y, const char *s, i32 scale) {
     v68_text(x, y, s, scale, WHITE);
 }
 
+static void draw_ball(i32 slot, i32 tile, i32 x, i32 y, bool off) {
+    v68_sprite(slot, (V68_SpriteDesc) {
+        .x = x - BALL_R,
+        .y = y - BALL_R,
+        .tile = tile,
+        .w = BALL_SIZE,
+        .h = BALL_SIZE,
+        .off = off
+    });
+}
+
 static void draw_paddle(i32 slot, i32 x, i32 y) {
     v68_sprite(slot, (V68_SpriteDesc) {
         .x = x,
@@ -103,6 +125,15 @@ static void draw_paddle(i32 slot, i32 x, i32 y) {
         .w = PADDLE_W,
         .h = PADDLE_H
     });
+}
+
+static i32 trail_length(i32 vx, i32 vy) {
+    i32 ax = v68_abs(vx), ay = v68_abs(vy);
+    i32 speed = v68_max(ax, ay) + v68_min(ax, ay) / 2;
+
+    if (speed < TRAIL_START) return 0;
+
+    return v68_min((speed - TRAIL_START) / TRAIL_STEP + 1, TRAIL_MAX);
 }
 
 static void draw_score(i32 x, i32 score, bool align_right) {
@@ -115,7 +146,7 @@ static void draw_score(i32 x, i32 score, bool align_right) {
     v68_text(x, SCORE_Y, v68_itoa(score, buf), SCORE_SCALE, WHITE);
 }
 
-static void draw_court(void) {
+static void draw_court(i32 player_score, i32 ai_score) {
     v68_fill(0, 0, SCREEN_W, SCREEN_H, BLACK);
 
     for (i32 y = 0; y < SCREEN_H; y += DASH_STEP) {
@@ -123,8 +154,8 @@ static void draw_court(void) {
         v68_fill(SCREEN_W / 2 - DASH_W / 2, y + (DASH_STEP - DASH_H) / 2, DASH_W, DASH_H, WHITE);
     }
 
-    draw_score(PLAYER_SCORE_X, 0, true);
-    draw_score(AI_SCORE_X, 0, false);
+    draw_score(PLAYER_SCORE_X, player_score, true);
+    draw_score(AI_SCORE_X, ai_score, false);
 }
 
 int main(void) {
@@ -134,7 +165,10 @@ int main(void) {
     i32 bx = SERVE_X << FRAC_BITS, by = SERVE_Y << FRAC_BITS;
     i32 vx = BALL_SPEED, vy = SERVE_VY;
     i32 serve_wait = SERVE_FRAMES;
-    bool game_over = false;
+    bool game_over = false, match_point = false, paused = false;
+    u16 held = 0;
+    i32 trail_x[TRAIL_MAX] = { 0 }, trail_y[TRAIL_MAX] = { 0 };
+    static const u32 trail_colors[TRAIL_MAX] = { 0xB0B0B0, 0x808080, 0x585858, 0x383838 };
 
     V68_PALETTE[BLACK] = 0x202020;
     V68_PALETTE[WHITE] = 0xFEFEFE;
@@ -142,7 +176,13 @@ int main(void) {
     v68_canvas(0, 1);
     v68_tile_fill(BALL_TILE, BALL_SIZE, BALL_SIZE, WHITE);
     v68_tile_fill(PADDLE_TILE, PADDLE_W, PADDLE_H, WHITE);
-    draw_court();
+
+    for (i32 i = 0; i < TRAIL_MAX; i++) {
+        V68_PALETTE[TRAIL + i] = trail_colors[i];
+        v68_tile_fill(TRAIL_TILE + i, BALL_SIZE, BALL_SIZE, TRAIL + i);
+    }
+
+    draw_court(player_score, ai_score);
 
     v68_psg_envelope(SFX_CH, (V68_Envelope){ .decay = 8 });
     v68_vblank_enable(0);
@@ -151,16 +191,29 @@ int main(void) {
         v68_vsync(); // wait for the frame
 
         u16 pad = *V68_PAD_1;
+        u16 pressed = pad & ~held;
+
+        held = pad;
 
         if (game_over) {
-            if (pad & V68_PAD_START) {
+            if (pressed & V68_PAD_START) {
                 player_score = ai_score = 0;
                 game_over = false;
-                draw_court();
+                draw_court(player_score, ai_score);
             }
 
             continue;
         }
+
+        if (pressed & V68_PAD_START) {
+            paused = !paused;
+            draw_court(player_score, ai_score);
+
+            if (paused) draw_message(MESSAGE_Y, "PAUSED", MESSAGE_SCALE);
+            else if (match_point) draw_message(MESSAGE_Y, "MATCH POINT", MESSAGE_SCALE);
+        }
+
+        if (paused) continue;
 
         if (pad & V68_PAD_UP) player_y -= PLAYER_SPEED;
         if (pad & V68_PAD_DOWN) player_y += PLAYER_SPEED;
@@ -178,6 +231,11 @@ int main(void) {
 
         if (serve_wait > 0) {
             serve_wait--;
+
+            if (serve_wait == 0 && match_point) {
+                match_point = false;
+                draw_court(player_score, ai_score);
+            }
         } else {
             bx += vx;
             by += vy;
@@ -205,20 +263,27 @@ int main(void) {
         }
 
         if (bx < -(BALL_R << FRAC_BITS) || bx > (SCREEN_W + BALL_R) << FRAC_BITS) {
-            if (bx < 0) draw_score(AI_SCORE_X, ++ai_score, false);
-            else draw_score(PLAYER_SCORE_X, ++player_score, true);
+            bool ai_scored = bx < 0;
+            i32 points = ai_scored ? ++ai_score : ++player_score;
+
+            if (ai_scored) draw_score(AI_SCORE_X, points, false);
+            else draw_score(PLAYER_SCORE_X, points, true);
 
             v68_note(SFX_CH, NOTE_MISS, 12, 20);
-            vx = bx < 0 ? BALL_SPEED : -BALL_SPEED;
+            vx = ai_scored ? BALL_SPEED : -BALL_SPEED;
             vy = SERVE_VY;
             bx = SERVE_X << FRAC_BITS;
             by = SERVE_Y << FRAC_BITS;
             serve_wait = SERVE_FRAMES;
 
-            if (player_score == WIN_SCORE || ai_score == WIN_SCORE) {
-                draw_message(56, player_score == WIN_SCORE ? "YOU WIN" : "YOU LOSE", 2);
-                draw_message(112, "PRESS START", 1);
+            if (points == WIN_SCORE) {
+                draw_message(MESSAGE_Y, ai_scored ? "YOU LOSE" : "YOU WIN", MESSAGE_SCALE);
+                draw_message(PROMPT_Y, "PRESS START", 1);
                 game_over = true;
+            } else if (points == WIN_SCORE - 1) {
+                draw_message(MESSAGE_Y, "MATCH POINT", MESSAGE_SCALE);
+                match_point = true;
+                serve_wait = MATCH_FRAMES;
             }
         }
 
@@ -227,12 +292,20 @@ int main(void) {
         draw_paddle(1, AI_X, ai_y);
 
         // draw ball sprite
-        v68_sprite(2, (V68_SpriteDesc) {
-            .x = (bx >> FRAC_BITS) - BALL_R,
-            .y = (by >> FRAC_BITS) - BALL_R,
-            .tile = BALL_TILE,
-            .w = BALL_SIZE,
-            .h = BALL_SIZE
-        });
+        i32 ball_x = bx >> FRAC_BITS, ball_y = by >> FRAC_BITS;
+        i32 length = serve_wait > 0 ? 0 : trail_length(vx, vy);
+
+        draw_ball(2, BALL_TILE, ball_x, ball_y, false);
+
+        for (i32 i = 0; i < TRAIL_MAX; i++)
+            draw_ball(3 + i, TRAIL_TILE + i, trail_x[i], trail_y[i], i >= length);
+
+        for (i32 i = TRAIL_MAX - 1; i > 0; i--) {
+            trail_x[i] = trail_x[i - 1];
+            trail_y[i] = trail_y[i - 1];
+        }
+
+        trail_x[0] = ball_x;
+        trail_y[0] = ball_y;
     }
 }
