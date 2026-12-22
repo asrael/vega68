@@ -83,7 +83,7 @@ typedef struct {
     i32 player_score, ai_score;
     i32 bx, by, vx, vy;
     i32 serve_wait;
-    bool game_over, match_point, paused;
+    bool game_over, match_point, paused, quit;
     i32 path_x[TRAIL_FRAMES + 1], path_y[TRAIL_FRAMES + 1];
 } Pong;
 
@@ -260,7 +260,7 @@ static void score_point(Pong *g) {
 
     if (points == WIN_SCORE) {
         draw_message(MESSAGE_Y, ai_scored ? "YOU LOSE" : "YOU WIN", MESSAGE_SCALE);
-        draw_message(PROMPT_Y, "PRESS START", PROMPT_SCALE);
+        draw_message(PROMPT_Y, "START: PLAY AGAIN  SELECT: QUIT", PROMPT_SCALE);
         g->game_over = true;
     } else if (points == WIN_SCORE - 1) {
         draw_message(MESSAGE_Y, "MATCH POINT", MESSAGE_SCALE);
@@ -287,6 +287,8 @@ static i32 trail_length(i32 vx, i32 vy) {
 }
 
 static void update(Pong *g, u16 pad, u16 pressed) {
+    if ((g->game_over || g->paused) && pressed & V68_PAD_SELECT) g->quit = true;
+
     if (g->game_over) {
         if (pressed & V68_PAD_START) {
             g->player_score = g->ai_score = 0;
@@ -301,8 +303,12 @@ static void update(Pong *g, u16 pad, u16 pressed) {
         g->paused = !g->paused;
         draw_court(g->player_score, g->ai_score);
 
-        if (g->paused) draw_message(MESSAGE_Y, "PAUSED", MESSAGE_SCALE);
-        else if (g->match_point) draw_message(MESSAGE_Y, "MATCH POINT", MESSAGE_SCALE);
+        if (g->paused) {
+            draw_message(MESSAGE_Y, "PAUSED", MESSAGE_SCALE);
+            draw_message(PROMPT_Y, "START: RESUME  SELECT: QUIT", PROMPT_SCALE);
+        } else if (g->match_point) {
+            draw_message(MESSAGE_Y, "MATCH POINT", MESSAGE_SCALE);
+        }
     }
 
     if (g->paused) return;
@@ -340,7 +346,7 @@ int main(void) {
     v68_psg_envelope(SFX_CH, (V68_Envelope){ .decay = 8 });
     v68_vblank_enable(0);
 
-    while (true) {
+    while (!g.quit) {
         v68_vsync(); // wait for the frame
 
         u16 pad = *V68_PAD_1;
@@ -349,4 +355,6 @@ int main(void) {
         draw(&g);
         held = pad;
     }
+
+    return 0;
 }
