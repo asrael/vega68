@@ -33,7 +33,8 @@ fn report(verb: &str, path: &Path) {
 fn usage() -> ! {
     eprintln!(
         "usage: cargo xtask <bundle <name> [--release] [--run <args>] | \
-         cart <name> [--watch] | run <name> [--assets <cart>] [--watch]>"
+         cart <name> [--watch] | palette <name> | \
+         run <name> [--assets <cart>] [--watch]>"
     );
     std::process::exit(2);
 }
@@ -98,6 +99,18 @@ fn main() {
                     std::thread::sleep(POLL);
                     rebuild(&cart_dir, &out_dir, &v68);
                 }
+            }
+        }
+
+        "palette" => {
+            let name = args.next().unwrap_or_else(|| usage());
+            let root = xtask::repo_root().unwrap_or_else(|e| die(e));
+            let path = root.join("carts").join(name).join("assets/palette.pal");
+            let data =
+                std::fs::read(&path).unwrap_or_else(|e| die(format!("{}: {e}", path.display())));
+
+            for [_, r, g, b] in data.as_chunks().0 {
+                println!("\x1b[48;2;{r};{g};{b}m  \x1b[0m 0x{r:02X}{g:02X}{b:02X}");
             }
         }
 
