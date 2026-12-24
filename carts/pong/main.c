@@ -18,11 +18,11 @@
 
 #define SCREEN_W       640
 #define SCREEN_H       360
+#define TILE_PX         16
 
 #define FRAC_BITS        8
 
-#define BALL_SIZE        8
-#define BALL_R        (BALL_SIZE / 2)
+#define BALL_R           4
 #define BALL_TILE     1000
 #define BALL_SPEED    (4 << FRAC_BITS)
 #define BALL_ACCEL      32
@@ -38,6 +38,7 @@
 #define TRAIL_MAX      (TRAIL_FRAMES * 2)
 #define TRAIL_START   (6 << FRAC_BITS)
 #define TRAIL_STEP      96
+#define TRAIL_PERCENT   65
 
 #define PADDLE_W         8
 #define PADDLE_H        56
@@ -71,12 +72,8 @@
 #define NOTE_PADDLE     72
 
 #define BLACK   0
-#define WHITE   1
-
-#define BLACK_LEVEL 0x20
-#define TRAIL_LEVEL 0xB0
-#define WHITE_LEVEL 0xFE
-#define GREY(level) ((u32)(level) * 0x010101)
+#define WHITE   4
+#define COLORS 16
 
 typedef struct {
     i32 player_y, ai_y;
@@ -90,6 +87,8 @@ typedef struct {
 static void draw_ball(const i32 *path_x, const i32 *path_y, i32 trail);
 static void draw_paddle(i32 slot, i32 x, i32 y);
 static void draw_scores(i32 player_score, i32 ai_score);
+static void load_tile(i32 tile, const char *name, i32 rows);
+static u32 mix(u32 from, u32 to, i32 part, i32 whole);
 static void serve(Pong *g, i32 vx);
 static i32 trail_length(i32 vx, i32 vy);
 
@@ -123,11 +122,10 @@ static void draw_ball(const i32 *path_x, const i32 *path_y, i32 trail) {
         i32 y = (path_y[newer] + path_y[older]) / 2;
 
         v68_sprite(2 + i, (V68_SpriteDesc) {
-            .x = (x >> FRAC_BITS) - BALL_R,
-            .y = (y >> FRAC_BITS) - BALL_R,
-            .tile = BALL_TILE + i,
-            .w = BALL_SIZE,
-            .h = BALL_SIZE,
+            .x = (x >> FRAC_BITS) - TILE_PX / 2,
+            .y = (y >> FRAC_BITS) - TILE_PX / 2,
+            .tile = BALL_TILE,
+            .pal = i * COLORS,
             .off = i > trail
         });
     }
@@ -145,10 +143,7 @@ static void draw_court(i32 player_score, i32 ai_score) {
 }
 
 static void draw_message(i32 y, const char *s, i32 scale) {
-    i32 w = 0;
-
-    for (const char *p = s; *p; p++) w += 8 * scale;
-
+    i32 w = (i32)strlen(s) * 8 * scale;
     i32 x = (SCREEN_W - w) / 2;
 
     v68_fill(x - 8, y - 8, w + 16, 8 * scale + 16, BLACK);
@@ -185,23 +180,33 @@ static bool hits_paddle(i32 px, i32 py, i32 paddle_x, i32 paddle_y) {
            py + BALL_R >= paddle_y && py - BALL_R <= paddle_y + PADDLE_H;
 }
 
-static bool in_ball(i32 x, i32 y) {
-    i32 dx = x * 2 + 1 - BALL_SIZE;
-    i32 dy = y * 2 + 1 - BALL_SIZE;
+static void load_art(void) {
+    v68_asset_load("palette.pal", (void *)V68_PALETTE, COLORS * sizeof *V68_PALETTE);
+    load_tile(BALL_TILE, "ball.tile", TILE_PX);
 
-    return dx * dx + dy * dy <= BALL_SIZE * BALL_SIZE;
+    for (i32 y = 0; y < PADDLE_H; y += TILE_PX)
+        load_tile(PADDLE_TILE + y / TILE_PX, "paddle.tile", v68_min(PADDLE_H - y, TILE_PX));
+
+    for (i32 i = 1; i <= TRAIL_MAX; i++)
+        for (i32 color = 1; color < COLORS; color++)
+            V68_PALETTE[i * COLORS + color] = mix(V68_PALETTE[BLACK], V68_PALETTE[color],
+                TRAIL_PERCENT * (TRAIL_MAX + 1 - i), 100 * TRAIL_MAX);
 }
 
-static void make_ball_tiles(void) {
-    for (i32 i = 0; i <= TRAIL_MAX; i++) {
-        for (i32 y = 0; y < BALL_SIZE; y++)
-            for (i32 x = 0; x < BALL_SIZE; x++)
-                V68_TILES_HI[BALL_TILE + i].px[y][x] = in_ball(x, y) ? (u8)(WHITE + i) : BLACK;
+static void load_tile(i32 tile, const char *name, i32 rows) {
+    v68_asset_load(name, (void *)&V68_TILES_HI[tile], rows * TILE_PX);
+}
 
-        if (i > 0)
-            V68_PALETTE[WHITE + i] =
-                GREY(BLACK_LEVEL + (TRAIL_LEVEL - BLACK_LEVEL) * (TRAIL_MAX + 1 - i) / TRAIL_MAX);
+static u32 mix(u32 from, u32 to, i32 part, i32 whole) {
+    u32 color = 0;
+
+    for (i32 shift = 0; shift < 24; shift += 8) {
+        i32 a = from >> shift & 0xFF, b = to >> shift & 0xFF;
+
+        color |= (u32)(a + (b - a) * part / whole) << shift;
     }
+
+    return color;
 }
 
 static void move_ball(Pong *g) {
@@ -332,13 +337,9 @@ int main(void) {
     Pong g = { .player_y = (SCREEN_H - PADDLE_H) / 2, .ai_y = (SCREEN_H - PADDLE_H) / 2 };
     u16 held = 0;
 
-    V68_PALETTE[BLACK] = GREY(BLACK_LEVEL);
-    V68_PALETTE[WHITE] = GREY(WHITE_LEVEL);
-
+    load_art();
     v68_mode(V68_MODE_HI);
     v68_canvas(0, 1);
-    make_ball_tiles();
-    v68_tile_fill(PADDLE_TILE, PADDLE_W, PADDLE_H, WHITE);
 
     draw_court(g.player_score, g.ai_score);
     serve(&g, BALL_SPEED);

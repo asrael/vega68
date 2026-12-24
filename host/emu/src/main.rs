@@ -16,19 +16,21 @@ fn error(msg: &str) -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: vega68 [cart.v68] [--headless N] [--scale K] [--watch]");
+    eprintln!("usage: vega68 [cart.v68] [--disk DIR] [--headless N] [--scale K] [--watch]");
     std::process::exit(2);
 }
 
 fn main() {
     let mut args = std::env::args().skip(1);
     let mut cart_path = None;
+    let mut disk = None;
     let mut headless = None;
     let mut scale = None;
     let mut watch = false;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--disk" => disk = Some(args.next().unwrap_or_else(|| usage())),
             "--headless" => {
                 headless = Some(
                     args.next()
@@ -53,10 +55,10 @@ fn main() {
     let exe = std::env::current_exe()
         .and_then(std::fs::read)
         .unwrap_or_default();
-    let (system, watch) = match cart::bundled(&exe).unwrap_or_else(|e| error(&e.to_string())) {
+    let (mut system, watch) = match cart::bundled(&exe).unwrap_or_else(|e| error(&e.to_string())) {
         Some(bundled) => {
             if cart_path.is_some() || watch {
-                error("this binary has a bundled cart; only --headless and --scale apply");
+                error("this binary has a bundled cart; only --disk, --headless and --scale apply");
             }
 
             let system = System::new(bundled)
@@ -79,6 +81,8 @@ fn main() {
             (system, watch.then(|| Watch::new(cart_path, file)))
         }
     };
+
+    system.bus.disk = disk.map(Into::into);
 
     let code = match headless {
         Some(frames) => App::run_headless(system, frames, watch),

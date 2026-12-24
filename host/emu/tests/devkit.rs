@@ -28,8 +28,25 @@ fn devkit_headers_agree_with_the_emulator() {
         ("V68_MOUSE_X", bus::MOUSE_X),
         ("V68_MOUSE_Y", bus::MOUSE_Y),
         ("V68_MOUSE_BTN", bus::MOUSE_BTN),
+        ("V68_KEY", bus::KEY),
+        ("V68_KEY_MODS", bus::KEY_MODS),
         ("V68_DEBUG_PUTC", bus::DEBUG_PUTC),
         ("V68_EXIT", bus::EXIT),
+        ("V68_FILE_NAME", bus::FILE_NAME),
+        ("V68_FILE_BUF", bus::FILE_BUF),
+        ("V68_FILE_LEN", bus::FILE_LEN),
+        ("V68_FILE_CMD", bus::FILE_CMD),
+        ("V68_FILE_RESULT", bus::FILE_RESULT),
+        ("V68_FILE_LOAD", bus::FILE_LOAD),
+        ("V68_FILE_SAVE", bus::FILE_SAVE),
+        ("V68_FILE_LIST", bus::FILE_LIST),
+        ("V68_FILE_DELETE", bus::FILE_DELETE),
+        ("V68_FILE_NO_DISK", bus::FILE_NO_DISK as u32),
+        ("V68_FILE_BAD_NAME", bus::FILE_BAD_NAME as u32),
+        ("V68_FILE_NOT_FOUND", bus::FILE_NOT_FOUND as u32),
+        ("V68_FILE_BAD_BUFFER", bus::FILE_BAD_BUFFER as u32),
+        ("V68_FILE_FAILED", bus::FILE_FAILED as u32),
+        ("V68_FILE_NAME_MAX", bus::FILE_NAME_MAX as u32),
         ("V68_AUDIO_CH(0)", bus::AUDIO_BASE),
         ("V68_AUDIO_KEYON", bus::AUDIO_GLOBAL),
         ("V68_VBLANK", 0x8000),
@@ -64,6 +81,13 @@ fn devkit_headers_agree_with_the_emulator() {
         ("V68_PAD_R", bus::PAD_R as u32),
         ("V68_MOUSE_L", bus::MOUSE_L as u32),
         ("V68_MOUSE_R", bus::MOUSE_R as u32),
+        ("V68_KEY_LEFT", bus::KEY_LEFT as u32),
+        ("V68_KEY_RIGHT", bus::KEY_RIGHT as u32),
+        ("V68_KEY_UP", bus::KEY_UP as u32),
+        ("V68_KEY_DOWN", bus::KEY_DOWN as u32),
+        ("V68_KEY_SHIFT", bus::KEY_SHIFT as u32),
+        ("V68_KEY_CTRL", bus::KEY_CTRL as u32),
+        ("V68_KEY_ALT", bus::KEY_ALT as u32),
     ];
 
     assert_cart(
@@ -291,7 +315,8 @@ fn text_draws_the_font_scaled_and_itoa_formats_every_i32() {
 fn memory_functions_work_called_by_hand_and_by_the_compiler() {
     assert_cart(
         "mem",
-        "memset ok\nmemcpy ok\nmemmove ok\nmemcmp ok\nstruct ok\nzero ok\n",
+        "memset ok\nmemcpy ok\nmemmove ok\nmemcmp ok\nstrcmp ok\nstrcpy ok\nstrlen ok\n\
+         struct ok\nzero ok\n",
     );
 }
 
@@ -329,4 +354,63 @@ fn waiting_for_vblank_stops_the_cpu() {
         per_frame < 100,
         "an idle cart retired {per_frame} instructions a frame; v68_vsync is spinning"
     );
+}
+
+#[test]
+fn assets_packed_into_the_cart_load_by_name() {
+    let sys = assert_cart(
+        "asset",
+        "load ok\nshort ok\nvram ok\nasset not found: blob\nmissing ok\n",
+    );
+
+    assert!(sys.bus.disk.is_none());
+}
+
+#[test]
+fn files_are_saved_loaded_and_listed_inside_the_disk_folder() {
+    let disk = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("file_disk/assets");
+    let mut sys = boot("file");
+
+    let _ = std::fs::remove_dir_all(disk.parent().unwrap());
+    std::fs::create_dir_all(&disk).unwrap();
+    std::fs::write(disk.join("host.bin"), b"abc").unwrap();
+    std::fs::write(disk.join(".hidden"), b"x").unwrap();
+    std::fs::write(disk.join("../keep.bin"), b"x").unwrap();
+    sys.bus.disk = Some(disk.clone());
+
+    let expected = "none ok\nsave ok\nload ok\nshort ok\nhost ok\nlist ok\n\
+                    vram ok\ndelete ok\nescape ok\nrom ok\nwild ok\n";
+
+    common::run_until(&mut sys, 0, expected);
+
+    assert_eq!(String::from_utf8_lossy(&sys.bus.debug_out), expected);
+    assert_eq!(
+        std::fs::read(disk.join("art.bin")).unwrap(),
+        [1, 2, 3, 4, 5]
+    );
+
+    let mut found: Vec<_> = std::fs::read_dir(disk.parent().unwrap())
+        .unwrap()
+        .chain(std::fs::read_dir(&disk).unwrap())
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+
+    found.sort();
+    assert_eq!(
+        found,
+        [".hidden", "art.bin", "assets", "host.bin", "keep.bin"]
+    );
+}
+
+#[test]
+fn file_calls_fail_cleanly_without_a_disk() {
+    let mut sys = boot("file");
+
+    common::run_until(&mut sys, 0, "wild bad\n");
+
+    assert!(
+        !String::from_utf8_lossy(&sys.bus.debug_out).contains(" ok"),
+        "a file call succeeded with no disk attached"
+    );
+    assert_eq!(sys.bus.exit, Some(0));
 }

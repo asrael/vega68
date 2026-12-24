@@ -54,8 +54,6 @@ impl Platform {
 
             let texture = Self::set_size(renderer, LO.w, LO.h);
 
-            SDL_HideCursor();
-
             Platform {
                 renderer,
                 size: (LO.w, LO.h),
@@ -77,8 +75,16 @@ impl Platform {
                             return false;
                         }
 
+                        input.mods = Input::key_mods(ev.key.r#mod);
+
+                        if ev.key.down
+                            && let Some(key) = Input::key_code(ev.key.scancode, input.mods)
+                        {
+                            input.typed.push(key);
+                        }
+
                         if let Some(bit) = Input::key_bit(ev.key.scancode) {
-                            if ev.key.down {
+                            if ev.key.down && input.mods & bus::KEY_CTRL == 0 {
                                 input.keys |= bit;
                             } else {
                                 input.keys &= !bit;
@@ -113,6 +119,8 @@ impl Platform {
                         input.set_cursor(ev.motion.x as f64 * k, ev.motion.y as f64 * k);
                     }
 
+                    SDL_EVENT_WINDOW_MOUSE_LEAVE => input.over_frame = false,
+
                     SDL_EVENT_MOUSE_BUTTON_DOWN | SDL_EVENT_MOUSE_BUTTON_UP => {
                         let bit = match ev.button.button as i32 {
                             SDL_BUTTON_LEFT => bus::MOUSE_L,
@@ -129,6 +137,12 @@ impl Platform {
 
                     _ => {}
                 }
+            }
+
+            if input.shown {
+                SDL_HideCursor();
+            } else {
+                SDL_ShowCursor();
             }
         }
 

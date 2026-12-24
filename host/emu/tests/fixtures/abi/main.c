@@ -37,8 +37,25 @@ int main(void) {
     P(V68_MOUSE_X);
     P(V68_MOUSE_Y);
     P(V68_MOUSE_BTN);
+    P(V68_KEY);
+    P(V68_KEY_MODS);
     P(V68_DEBUG_PUTC);
     P(V68_EXIT);
+    P(V68_FILE_NAME);
+    P(V68_FILE_BUF);
+    P(V68_FILE_LEN);
+    P(V68_FILE_CMD);
+    P(V68_FILE_RESULT);
+    P(V68_FILE_LOAD);
+    P(V68_FILE_SAVE);
+    P(V68_FILE_LIST);
+    P(V68_FILE_DELETE);
+    P(V68_FILE_NO_DISK);
+    P(V68_FILE_BAD_NAME);
+    P(V68_FILE_NOT_FOUND);
+    P(V68_FILE_BAD_BUFFER);
+    P(V68_FILE_FAILED);
+    P(V68_FILE_NAME_MAX);
     P(V68_AUDIO_CH(0));
     P(V68_AUDIO_KEYON);
 
@@ -73,6 +90,13 @@ int main(void) {
     P(V68_PAD_R);
     P(V68_MOUSE_L);
     P(V68_MOUSE_R);
+    P(V68_KEY_LEFT);
+    P(V68_KEY_RIGHT);
+    P(V68_KEY_UP);
+    P(V68_KEY_DOWN);
+    P(V68_KEY_SHIFT);
+    P(V68_KEY_CTRL);
+    P(V68_KEY_ALT);
 
     return 0;
 }

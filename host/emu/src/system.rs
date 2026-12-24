@@ -42,6 +42,7 @@ impl System {
         self.bus.apu.reset();
         self.bus.irq_enable = 0;
         self.bus.irq_pending = 0;
+        self.bus.keys.clear();
         self.bus.line_compare = 0;
         self.bus.line_interval = 0;
         self.bus.brightness = 255;

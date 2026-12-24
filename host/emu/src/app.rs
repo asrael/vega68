@@ -1,7 +1,6 @@
 use std::time::{Duration, Instant};
 
 use vega68::System;
-use vega68::bus;
 use vega68::vdp::HI;
 
 use crate::sdl::{AudioOut, Input, Platform};
@@ -47,22 +46,16 @@ impl App {
                     w.poll(&mut self.system);
                 }
 
-                let pads = self.input.keys | self.input.gamepad | self.input.lstick;
-                let mut buttons = self.input.buttons;
+                self.input.update_cursor();
 
-                if pads & bus::PAD_A != 0 {
-                    buttons |= bus::MOUSE_L;
+                for key in self.input.typed.drain(..) {
+                    self.system.bus.press_key(key);
                 }
 
-                if pads & bus::PAD_B != 0 {
-                    buttons |= bus::MOUSE_R;
-                }
-
-                self.input.drive_cursor();
-
-                self.system.bus.pads[0] = pads;
+                self.system.bus.key_mods = self.input.mods;
+                self.system.bus.pads[0] = self.input.pads();
                 self.system.bus.mouse = self.input.mouse_xy(self.system.bus.mode_next == 1);
-                self.system.bus.mouse_btn = buttons;
+                self.system.bus.mouse_btn = self.input.mouse_buttons();
                 self.system.run_frame();
 
                 if let Some(code) = self.system.bus.exit {

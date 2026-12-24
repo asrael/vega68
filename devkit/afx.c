@@ -543,7 +543,8 @@ static bool parse_bar(PCtx *ctx, const char *bar, u16 bar_frames) {
     return process_group(ctx, elems, n, bar_frames);
 }
 
-static bool parse_track(u8 sec, u8 trk, const V68_Track *t, u16 bar_frames, i32 *first, i32 *count) {
+static bool parse_track(u8 sec, u8 trk, const V68_Track *t, u16 bar_frames,
+                        i32 *first, i32 *count) {
     PCtx ctx = {
         .ch = t->ch,
         .transpose = t->transpose,

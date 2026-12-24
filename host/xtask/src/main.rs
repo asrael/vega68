@@ -32,7 +32,8 @@ fn report(verb: &str, path: &Path) {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: cargo xtask <bundle <name> [--release] [--run <args>] | cart <name> [--watch] | run <name> [--watch]>"
+        "usage: cargo xtask <bundle <name> [--release] [--run <args>] | \
+         cart <name> [--watch] | run <name> [--assets <cart>] [--watch]>"
     );
     std::process::exit(2);
 }
@@ -102,10 +103,28 @@ fn main() {
 
         "run" => {
             let name = args.next().unwrap_or_else(|| usage());
-            let watch = matches!(args.next().as_deref(), Some("--watch"));
             let root = xtask::repo_root().unwrap_or_else(|e| die(e));
             let out_dir = root.join("target/carts");
             let cart_dir = root.join("carts").join(&name);
+            let mut assets_dir = cart_dir.clone();
+            let mut watch = false;
+
+            while let Some(arg) = args.next() {
+                match arg.as_str() {
+                    "--assets" => {
+                        assets_dir = root
+                            .join("carts")
+                            .join(args.next().unwrap_or_else(|| usage()));
+                    }
+                    "--watch" => watch = true,
+                    _ => usage(),
+                }
+            }
+
+            if !assets_dir.is_dir() {
+                die(format!("{}: no such cart", assets_dir.display()));
+            }
+
             let v68 = xtask::build_cart(&cart_dir, &out_dir).unwrap_or_else(|e| die(e));
 
             report("Built", &v68);
@@ -113,7 +132,10 @@ fn main() {
             let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
             let mut emu = std::process::Command::new(cargo);
 
-            emu.args(["run", "--quiet", "-p", "vega68", "--"]).arg(&v68);
+            emu.args(["run", "--quiet", "-p", "vega68", "--"])
+                .arg(&v68)
+                .arg("--disk")
+                .arg(assets_dir.join("assets"));
 
             if watch {
                 emu.arg("--watch");

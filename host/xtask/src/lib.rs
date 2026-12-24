@@ -8,6 +8,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 pub const BUNDLE_MAGIC: [u8; 8] = *b"V68BNDL\0";
 pub const CART_MAX: usize = 0x0100_0000;
 
+const ASSET_NAME_MAX: usize = 63;
 const CC_ENV: &str = "V68_CC";
 const FOLD_MEM_OFFSETS_SINCE: u32 = 14;
 
@@ -24,6 +25,9 @@ pub fn build_cart(cart_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     let elf = out_dir.join(format!("{name}.elf"));
     let v68 = out_dir.join(format!("{name}.v68"));
     let stamp = out_dir.join(format!("{name}.inputs"));
+    let assets = asset_files(&cart_dir.join("assets"))?;
+    let assets_s = out_dir.join(format!("{name}.assets.s"));
+    let table = asset_table(&assets);
     let v68_tmp = tmp_path(&v68);
 
     let mut args = [
@@ -55,15 +59,17 @@ pub fn build_cart(cart_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     ]);
     args.extend(sources.iter().map(|p| s(p)));
     args.extend(devkit_sources.iter().map(|p| s(p)));
+    args.push(s(&assets_s));
 
     let mut inputs = find_files(cart_dir, &["c", "h", "ld"])?;
 
     inputs.extend(find_files(&root.join("devkit"), &["h"])?);
     inputs.extend(devkit_sources.clone());
+    inputs.extend(assets.into_iter().map(|(_, path)| path));
     inputs.push(carts.join("cart.ld"));
 
     let cc = cc();
-    let want = format!("{cc}\n{}", args.join("\n"));
+    let want = format!("{cc}\n{}\n{table}", args.join("\n"));
 
     args.extend(["-o".to_owned(), s(&elf)]);
 
@@ -72,6 +78,7 @@ pub fn build_cart(cart_dir: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     }
 
     prepare_out(out_dir, &v68)?;
+    write_atomic(&assets_s, table.as_bytes())?;
     status("Compiling", &name);
     run(&cc, &args)?;
     run(
@@ -170,6 +177,63 @@ pub fn status(verb: &str, msg: &str) {
     } else {
         eprintln!("{verb:>12} {msg}");
     }
+}
+
+fn asset_files(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    };
+    let mut files = Vec::new();
+
+    for entry in entries {
+        let path = entry.map_err(|e| format!("{}: {e}", dir.display()))?.path();
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+
+        if name.starts_with('.') || path.is_dir() {
+            continue;
+        }
+
+        if name.len() > ASSET_NAME_MAX
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            return Err(format!(
+                "{}: asset names are limited to {ASSET_NAME_MAX} letters, digits, '.', '_' and '-'",
+                path.display()
+            ));
+        }
+
+        files.push((name, path));
+    }
+
+    files.sort();
+
+    Ok(files)
+}
+
+fn asset_table(files: &[(String, PathBuf)]) -> String {
+    let mut index = String::new();
+    let mut data = String::new();
+
+    for (i, (name, path)) in files.iter().enumerate() {
+        index += &format!(".long name{i}, data{i}, end{i} - data{i}\n");
+        data += &format!(
+            "name{i}: .asciz \"{name}\"\n.balign 4\ndata{i}: .incbin {:?}\nend{i}:\n",
+            s(path)
+        );
+    }
+
+    format!(
+        ".section .rodata.v68_assets,\"a\"\n.balign 4\n.global v68_assets\n\
+         v68_assets:\n{index}.long 0, 0, 0\n{data}"
+    )
 }
 
 fn cart_name(cart_dir: &Path) -> Result<String, String> {

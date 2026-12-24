@@ -70,6 +70,23 @@ static bool compares(void) {
            memcmp("a", "b", 0) == 0 && memcmp(high, low, 1) > 0;
 }
 
+static bool compares_strings(void) {
+    return strcmp("abc", "abc") == 0 && strcmp("", "") == 0 && strcmp("abc", "abd") < 0 &&
+           strcmp("abd", "abc") > 0 && strcmp("ab", "abc") < 0 && strcmp("abc", "ab") > 0 &&
+           strcmp("ab\0x", "ab\0y") == 0 && strcmp("\x80", "\x7F") > 0;
+}
+
+static bool copies_strings(void) {
+    char text[] = "......";
+
+    return strcpy(text, "abc") == text && memcmp(text, "abc\0..", sizeof text) == 0 &&
+           strcpy(text, "") == text && memcmp(text, "\0bc\0..", sizeof text) == 0;
+}
+
+static bool measures_strings(void) {
+    return strlen("") == 0 && strlen("abc") == 3 && strlen("ab\0c") == 2;
+}
+
 static bool assigns(void) {
     ramp(from.bytes, sizeof from.bytes);
     to = from;
@@ -102,6 +119,9 @@ int main(void) {
     report("memcpy", copies());
     report("memmove", moves());
     report("memcmp", compares());
+    report("strcmp", compares_strings());
+    report("strcpy", copies_strings());
+    report("strlen", measures_strings());
     report("struct", assigns());
 
     scribble();

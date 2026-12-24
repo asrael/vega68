@@ -121,8 +121,9 @@ void v68_tile_fill(i32 tile, i32 w, i32 h, u8 color) {
 
     for (i32 r = 0; r < h; r++) {
         for (i32 c = 0; c < w; c++) {
-            bank[((u32)(tile + (r >> s) * cols + (c >> s)) << 2 * s) + (u32)(((r & m) << s) + (c & m))] =
-                color;
+            u32 at = (u32)(tile + (r >> s) * cols + (c >> s)) << 2 * s;
+
+            bank[at + (u32)(((r & m) << s) + (c & m))] = color;
         }
     }
 }
